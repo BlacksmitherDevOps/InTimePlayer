@@ -338,3 +338,9 @@ ASALocalRun/
 
 # BeatPulse healthcheck temp database
 healthchecksdb
+
+# InTime: local music library (multi-GB, provided per-machine, never committed)
+InTime/Music/
+
+# Claude Code local settings
+.claude/settings.local.json
