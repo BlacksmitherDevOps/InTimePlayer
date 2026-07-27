@@ -35,21 +35,31 @@ namespace InTime.Controls
         void InitControl(Song_Singer singer)
         {
             singerName_tb.Text = singer.Name;
-            img_brush.ImageSource = ConvertToImage(singer.Image);
-            foreach (var item in singer.Albums)
+            singerBio_tb.Text = singer.Description ?? "";
+            BitmapSource image = ConvertToImage(singer.Image);
+            if (image != null) img_brush.ImageSource = image;
+            foreach (var item in singer.Albums ?? Array.Empty<Singer_Album>())
             {
-                if (item.Songs.Length < 1)
+                if (item.Songs == null || item.Songs.Length < 1)
                     continue;
                 AddAlbum(item);
             }
         }
         public BitmapSource ConvertToImage(byte[] arr)
         {
-            using (MemoryStream ms = new MemoryStream(arr))
+            if (arr == null || arr.Length == 0) return null;
+            try
             {
-                var decoder = BitmapDecoder.Create(ms,
-                    BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                return decoder.Frames[0];
+                using (MemoryStream ms = new MemoryStream(arr))
+                {
+                    var decoder = BitmapDecoder.Create(ms,
+                        BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    return decoder.Frames[0];
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
         void AddAlbum(Singer_Album album)
@@ -93,7 +103,10 @@ namespace InTime.Controls
             if (((ListBoxItem)sender).IsSelected)
                 return;
             if (((ListBoxItem)sender).Background.IsFrozen)
-                ((ListBoxItem)sender).Background = Brushes.Red;
+            {
+                ((ListBoxItem)sender).Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FFB8FF8F"));
+                ((ListBoxItem)sender).Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF746767"));
+            }
             Storyboard storyboard = FindResource("Unselected_Animation") as Storyboard;
             ((ListBoxItem)sender).BeginStoryboard(storyboard);
 

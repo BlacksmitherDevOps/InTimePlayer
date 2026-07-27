@@ -69,7 +69,7 @@
             </Storyboard>
 
             <Style x:Key="item_Container" TargetType="{x:Type ListBoxItem}">
-                <EventSetter Event="MouseMove" Handler="MouseMove"/>
+                <EventSetter Event="MouseMove" Handler="SongItem_MouseMove"/>
                 <Setter Property="Background" Value="#FF2E2A2A"/>
                 <Setter Property="Foreground" Value="White"/>
                 <Setter Property="BorderThickness" Value="0,0,0,0"/>

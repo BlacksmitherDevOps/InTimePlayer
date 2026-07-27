@@ -18,7 +18,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
-using InTime.ServiceReference1;
+using InTime.Services;
 
 namespace InTime.Controls
 {
@@ -27,11 +27,7 @@ namespace InTime.Controls
     /// </summary>
     public partial class PlaylistGrid : UserControl
     {
-        public event DragStarted OnDragStarted; 
-        public event CurrentPlaylistUPD CurrentListboxUPD; 
-        public event QueueUpdate QueueUpdate; 
-        public event PlaySong PlaySong;
-        public event PauseSong PauseSong;
+        public event DragStarted OnDragStarted;
         public event ScrollCall ScrollCall;
         public event OpenSingerPage OpenSingerPage;
         public event UserPlaylistChanged UserPlaylistChanged;
@@ -44,30 +40,36 @@ namespace InTime.Controls
         }
         public void Init()
         {
+            if (CurrentPlaylist == null) return;
+
+            Song[] songs = CurrentPlaylist.Songs ?? Array.Empty<Song>();
+
             if (CurrentPlaylist.Image == null)
             {
-                ImageSource = File.ReadAllBytes(Environment.CurrentDirectory.Substring(0, Environment.CurrentDirectory.LastIndexOf("InTime")) + @"InTime\Assets\playlisticon.png");
+                string iconPath = System.IO.Path.Combine(AppPaths.AssetsRoot, "playlisticon.png");
+                ImageSource = File.Exists(iconPath) ? File.ReadAllBytes(iconPath) : null;
             }
             else ImageSource = CurrentPlaylist.Image;
+
             PlaylistName = CurrentPlaylist.Title;
-            SongsCount = CurrentPlaylist.Songs.Length;
-            SongList.ItemsSource = CurrentPlaylist.Songs;
+            SongsCount = songs.Length;
+            SongList.ItemsSource = songs;
             playlistName_tb.Text = CurrentPlaylist.Title;
-            playlistDur_tb.Text = GetDuration(CurrentPlaylist).ToString(@"hh\:mm\:ss");
-            playlistCnt_tb.Text = CurrentPlaylist.Songs.Length.ToString();
+            playlistDur_tb.Text = GetDuration(songs).ToString(@"hh\:mm\:ss");
+            playlistCnt_tb.Text = songs.Length.ToString();
 
-            fav_btn.Visibility = CurrentUser.Playlists.Any(c => c.ID == CurrentPlaylist.ID) ? Visibility.Hidden : Visibility.Visible;
-            fav_btn.Content = CurrentUser.FavoritePlaylists.Any(c => c.ID == CurrentPlaylist.ID) ? "Remove from favorites" : "Add to favorites";
+            Song_Playlist[] userPlaylists = CurrentUser?.Playlists ?? Array.Empty<Song_Playlist>();
+            Song_Playlist[] userFavPlaylists = CurrentUser?.FavoritePlaylists ?? Array.Empty<Song_Playlist>();
+            fav_btn.Visibility = userPlaylists.Any(c => c.ID == CurrentPlaylist.ID) ? Visibility.Hidden : Visibility.Visible;
+            fav_btn.Content = userFavPlaylists.Any(c => c.ID == CurrentPlaylist.ID) ? "Remove from favorites" : "Add to favorites";
 
-            if (!User.Playlists.Contains(CurrentPlaylist)) SongMenu.Items.RemoveAt(0);
+            Song_Playlist[] allUserPlaylists = User?.Playlists ?? Array.Empty<Song_Playlist>();
+            if (!allUserPlaylists.Contains(CurrentPlaylist) && SongMenu.Items.Count > 0) SongMenu.Items.RemoveAt(0);
         }
-        TimeSpan GetDuration(Song_Playlist playlist)
+        static TimeSpan GetDuration(Song[] songs)
         {
-            TimeSpan timeSpan = new TimeSpan();
-            foreach (var item in playlist.Songs)
-            {
-                timeSpan += item.Duration;
-            }
+            TimeSpan timeSpan = TimeSpan.Zero;
+            foreach (Song item in songs) timeSpan += item.Duration;
             return timeSpan;
         }
         public Client_User CurrentUser
@@ -142,12 +144,11 @@ namespace InTime.Controls
             ((ListBoxItem)sender).BeginStoryboard(storyboard);
             Border playBord = GetPlayBorder((ListBoxItem)sender);
             Border moreBord = GetMoreBorder((ListBoxItem)sender);
-            if (playBord != null)
+            if (playBord != null && moreBord != null)
             {
                 playBord.Child.Visibility = Visibility.Visible;
                 moreBord.Child.Visibility = Visibility.Visible;
             }
-            SetPlaybordPlayIconToItem(SongList, SongList.Items[1] as Song);
         }
         private void ListBoxItem_MouseLeave(object sender, MouseEventArgs e)
         {
@@ -163,23 +164,11 @@ namespace InTime.Controls
 
             Border playBord = GetPlayBorder((ListBoxItem)sender);
             Border moreBord = GetMoreBorder((ListBoxItem)sender);
-            if (playBord != null)
+            if (playBord != null && moreBord != null)
             {
                 playBord.Child.Visibility = Visibility.Hidden;
                 moreBord.Child.Visibility = Visibility.Hidden;
             }
-        }
-        public void SetPlaybordPlayIconToItem(ListBox lb, Song song)
-        {
-            ListBoxItem listitem = (ListBoxItem)(lb.ItemContainerGenerator.ContainerFromItem(song));
-            Border playBord = GetPlayBorder(listitem);
-            ((PackIcon)playBord.Child).Kind = PackIconKind.PlayCircleOutline;
-        }
-        public void SetPlaybordPauseIconToItem(ListBox lb, Song song)
-        {
-            ListBoxItem listitem = (ListBoxItem)(lb.ItemContainerGenerator.ContainerFromItem(song));
-            Border playBord = GetPlayBorder(listitem);
-            ((PackIcon)playBord.Child).Kind = PackIconKind.PauseCircleOutline;
         }
         private void ListBoxItem_Unselected(object sender, RoutedEventArgs e)
         {
@@ -194,13 +183,12 @@ namespace InTime.Controls
                 OpenSingerPage?.Invoke(song.Singers[0].ID);
                 return;
             }
-            Console.WriteLine(sender);
             ListBoxItem_MouseEnter(sender, null);
             ((ListBoxItem)sender).Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FFB8FF8F"));
             ((ListBoxItem)sender).Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF746767"));
             Border playBord = GetPlayBorder((ListBoxItem)sender);
             Border moreBord = GetMoreBorder((ListBoxItem)sender);
-            if (playBord != null)
+            if (playBord != null && moreBord != null)
             {
                 playBord.Child.Visibility = Visibility.Visible;
                 moreBord.Child.Visibility = Visibility.Visible;
@@ -307,12 +295,11 @@ namespace InTime.Controls
         private void OnContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
             Playlists.Items.Clear();
-            foreach (var song in PlaylistsInfo)
+            if (PlaylistsInfo == null) return;
+            foreach (Song_Playlist pl in PlaylistsInfo)
             {
-                MenuItem tmp = new MenuItem();
+                MenuItem tmp = new MenuItem { Header = pl.Title, Tag = pl };
                 tmp.Click += AddToPlaylistClick;
-                tmp.Header = song.Title;
-                tmp.Tag = song;
                 Playlists.Items.Add(tmp);
             }
         }
@@ -321,9 +308,10 @@ namespace InTime.Controls
         {
             try
             {
-                Service1Client client = new Service1Client();
-                client.AddSongToPlaylist((SongList.SelectedItem as Song).ID,
-                    ((sender as MenuItem).Tag as Song_Playlist).ID);
+                Song song = SongList.SelectedItem as Song;
+                Song_Playlist target = (sender as MenuItem)?.Tag as Song_Playlist;
+                if (song == null || target == null) return;
+                new Service1Client().AddSongToPlaylist(song.ID, target.ID);
             }
             catch (Exception ex)
             {
@@ -365,16 +353,13 @@ namespace InTime.Controls
             }
         }
 
-        private void MouseMove(object sender, MouseEventArgs e)
+        private void SongItem_MouseMove(object sender, MouseEventArgs e)
         {
-            if (e.LeftButton == MouseButtonState.Pressed)
-            {
-                if (SongList.SelectedItem != null)
-                {
-                    OnDragStarted?.Invoke((SongList.SelectedItem as Song).ID,CurrentPlaylist.ID);
-                    DragDrop.DoDragDrop(SongList, (SongList.SelectedItem), DragDropEffects.Copy);
-                }
-            }
+            if (e.LeftButton != MouseButtonState.Pressed) return;
+            Song song = SongList.SelectedItem as Song;
+            if (song == null || CurrentPlaylist == null) return;
+            OnDragStarted?.Invoke(song.ID, CurrentPlaylist.ID);
+            DragDrop.DoDragDrop(SongList, song, DragDropEffects.Copy);
         }
         Border playBord;
         private void PlayBord_MouseDown(object sender, MouseButtonEventArgs e)

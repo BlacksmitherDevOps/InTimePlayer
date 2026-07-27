@@ -36,15 +36,24 @@ namespace InTime.Controls
         {
             albumName_tb.Text = album.Title;
             songs_lb.ItemsSource = album.Songs;
-            img_br.Source = ConvertToImage(album.Image);
+            BitmapSource image = ConvertToImage(album.Image);
+            if (image != null) img_br.Source = image;
         }
         public BitmapSource ConvertToImage(byte[] arr)
         {
-            using (MemoryStream ms = new MemoryStream(arr))
+            if (arr == null || arr.Length == 0) return null;
+            try
             {
-                var decoder = BitmapDecoder.Create(ms,
-                    BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                return decoder.Frames[0];
+                using (MemoryStream ms = new MemoryStream(arr))
+                {
+                    var decoder = BitmapDecoder.Create(ms,
+                        BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    return decoder.Frames[0];
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -57,7 +66,7 @@ namespace InTime.Controls
             ((ListBoxItem)sender).BeginStoryboard(storyboard);
             Border playBord = GetPlayBorder((ListBoxItem)sender);
             Border moreBord = GetMoreBorder((ListBoxItem)sender);
-            if (playBord != null)
+            if (playBord != null && moreBord != null)
             {
                 playBord.Child.Visibility = Visibility.Visible;
                 moreBord.Child.Visibility = Visibility.Visible;
@@ -77,7 +86,7 @@ namespace InTime.Controls
 
             Border playBord = GetPlayBorder((ListBoxItem)sender);
             Border moreBord = GetMoreBorder((ListBoxItem)sender);
-            if (playBord != null)
+            if (playBord != null && moreBord != null)
             {
                 playBord.Child.Visibility = Visibility.Hidden;
                 moreBord.Child.Visibility = Visibility.Hidden;
@@ -92,11 +101,13 @@ namespace InTime.Controls
         }
         private void ListBoxItem_Selected(object sender, RoutedEventArgs e)
         {
-            Console.WriteLine("click");
             SingerPage_Control tmp = FindParent<SingerPage_Control>(this);
-            foreach (AlbumGrid child in tmp.albums_panel.Children)
+            if (tmp != null)
             {
-                if (child != this) child.songs_lb.SelectedIndex = -1;
+                foreach (var child in tmp.albums_panel.Children)
+                {
+                    if (child is AlbumGrid grid && grid != this) grid.songs_lb.SelectedIndex = -1;
+                }
             }
             ((ListBoxItem)sender).Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FFB8FF8F"));
             Border playBord = GetPlayBorder((ListBoxItem)sender);
@@ -169,14 +180,12 @@ namespace InTime.Controls
 
         private void PlayAlbumSong(object sender, MouseButtonEventArgs e)
         {
-            Song[] arr = new Song[200];
-            for (int i = 0; i < songs_lb.Items.Count; i++)
-            {
-                arr[i] = songs_lb.Items[i] as Song;
-            }
+            Song selected = songs_lb.SelectedItem as Song;
+            if (selected == null) return;
 
-            Console.WriteLine(songs_lb.SelectedIndex);
-            OnSongPlaying?.Invoke(new Song_Playlist{Songs =arr },(songs_lb.SelectedItem as Song).ID,(songs_lb.SelectedItem as Song));
+            Song[] arr = songs_lb.Items.OfType<Song>().ToArray();
+            string title = selected.Album?.Title ?? albumName_tb.Text ?? "";
+            OnSongPlaying?.Invoke(new Song_Playlist { Songs = arr, Title = title }, selected.ID, selected);
         }
     }
 }

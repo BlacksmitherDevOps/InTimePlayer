@@ -19,6 +19,7 @@ using System.Windows.Shapes;
 using Microsoft.Win32;
 using MaterialDesignThemes.Wpf;
 using InTime.ServiceReference1;
+using InTime.Services;
 
 namespace InTime.Controls
 {
@@ -30,7 +31,9 @@ namespace InTime.Controls
         {
             InitializeComponent();
             if (AutoLogin())
-                LoginBtnMouseDown(null, null);
+            {
+                Loaded += (_, __) => LoginBtnMouseDown(null, null);
+            }
         }
 
         #region LoginGrid
@@ -56,55 +59,42 @@ namespace InTime.Controls
         }
         bool AutoLogin()
         {
-            if (!Directory.Exists(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime"))
-                return false;
-            if (!File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log"))
-                return false;
+            if (!File.Exists(AppPaths.AutoLoginPath)) return false;
 
-            StreamReader streamReader = new StreamReader(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log");
-
-            LoginBox.Text = streamReader.ReadLine();
-            LoginPassBox.Password = streamReader.ReadLine();
-            streamReader.Close();
+            using (StreamReader reader = new StreamReader(AppPaths.AutoLoginPath))
+            {
+                string nick = reader.ReadLine();
+                if (string.IsNullOrWhiteSpace(nick)) return false;
+                LoginBox.Text = nick;
+                LoginPassBox.Password = "auto";
+            }
             return true;
         }
         void SetAutoLogin(Login_User user)
         {
-            if (!Directory.Exists(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime"))
-                Directory.CreateDirectory(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime");
-            if (!File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log"))
-                File.Create(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log");
-
-
-            StreamWriter streamWriter = new StreamWriter(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log");
-
-            streamWriter.WriteLine(user.Login);
-            streamWriter.WriteLine(user.Password);
-            streamWriter.Close();
+            using (StreamWriter writer = new StreamWriter(AppPaths.AutoLoginPath, false))
+            {
+                writer.WriteLine(user.Login);
+            }
         }
         private async void LoginBtnMouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (string.IsNullOrEmpty(LoginBox.Text) || string.IsNullOrEmpty(LoginPassBox.Password))
+            {
+                ErrorText.Text = "One or more fields should be\nsigned. Please, try again.";
+                NetworkError.Visibility = Visibility.Visible;
+                return;
+            }
+
             try
             {
-
-                if ((LoginBox.Text == String.Empty || LoginPassBox.Password == String.Empty) 
-                    || (LoginBox.Text == String.Empty && LoginPassBox.Password == String.Empty))
-                {
-                    ErrorText.Text = "One or more fields should be \n; signed. Please, try again.";
-                    NetworkError.Visibility = Visibility.Visible;
-                }
-                else 
-                {
-                    loadBord.Visibility = Visibility.Visible;
-                    Console.WriteLine("asd");
-                    Service1Client client = new Service1Client();
-                    Login_User logUser = new Login_User { Image = null, ExtensionData = null, Login = LoginBox.Text, Password = LoginPassBox.Password, Email = null };
-                    Console.WriteLine(logUser.Password);
-                    Client_User user = await client.TryLoginAsync(logUser);
-                    SetAutoLogin(logUser);
-                    OnWindowClosed?.Invoke(user);
-                    this.Close();
-                }
+                loadBord.Visibility = Visibility.Visible;
+                Service1Client client = new Service1Client();
+                Login_User logUser = new Login_User { Login = LoginBox.Text, Password = LoginPassBox.Password };
+                Client_User user = await client.TryLoginAsync(logUser);
+                SetAutoLogin(logUser);
+                OnWindowClosed?.Invoke(user);
+                this.Close();
             }
             catch (FaultException<LoginFailed> exception)
             {
@@ -380,27 +370,27 @@ namespace InTime.Controls
         private void AvatarPickerMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             OpenFileDialog dialog = new OpenFileDialog();
-            if (dialog.ShowDialog() == true)
+            if (dialog.ShowDialog() != true) return;
+            try
             {
-                ImageBrush ib = new ImageBrush();
-                ib.ImageSource = new BitmapImage(new Uri(dialog.FileName));
+                ImageBrush ib = new ImageBrush { ImageSource = new BitmapImage(new Uri(dialog.FileName)) };
                 AvatarPicker.Fill = ib;
                 ImagePath = dialog.FileName;
-                Console.WriteLine(ImagePath);
             }
+            catch { /* invalid image - ignore */ }
         }
 
         private void EditIconMouseDown(object sender, MouseButtonEventArgs e)
         {
             OpenFileDialog dialog = new OpenFileDialog();
-            if (dialog.ShowDialog() == true)
+            if (dialog.ShowDialog() != true) return;
+            try
             {
-                ImageBrush ib = new ImageBrush();
-                ib.ImageSource = new BitmapImage(new Uri(dialog.FileName));
+                ImageBrush ib = new ImageBrush { ImageSource = new BitmapImage(new Uri(dialog.FileName)) };
                 AvatarPicker.Fill = ib;
                 ImagePath = dialog.FileName;
-                Console.WriteLine(ImagePath);
             }
+            catch { /* invalid image - ignore */ }
         }
 
         private void CancelRegBtnMouseEnter(object sender, MouseEventArgs e)
@@ -444,18 +434,25 @@ namespace InTime.Controls
             try
             {
                 Service1Client client = new Service1Client();
+                byte[] avatar = null;
+                if (!string.IsNullOrEmpty(ImagePath) && File.Exists(ImagePath))
+                {
+                    try { avatar = File.ReadAllBytes(ImagePath); } catch { avatar = null; }
+                }
                 await client.RegNewUserAsync(new Login_User
                 {
                     Email = RegisterMail.Text,
                     ExtensionData = null,
-                    Image = ImagePath == null ? null : File.ReadAllBytes(ImagePath),
+                    Image = avatar,
                     Login = RegisterLogin.Text,
                     Password = RegisterPassbox1.Password
                 });
                 SignUpGrid.Visibility = Visibility.Hidden;
                 loadBord.Visibility = Visibility.Visible;
-                Console.WriteLine("asd");
-                OnWindowClosed?.Invoke(await client.TryLoginAsync(new Login_User { Image = null, ExtensionData = null, Login = RegisterMail.Text, Password = RegisterPassbox1.Password, Email = null }));
+                Login_User loginUser = new Login_User { Login = RegisterLogin.Text, Password = RegisterPassbox1.Password };
+                Client_User user = await client.TryLoginAsync(loginUser);
+                SetAutoLogin(loginUser);
+                OnWindowClosed?.Invoke(user);
                 this.Close();
             }
             catch (FaultException<RegFailed> exception)
@@ -464,11 +461,11 @@ namespace InTime.Controls
                 RegisterErrorMessage.Text = exception.Detail.Message;
                 return;
             }
-            catch (Exception exception)
+            catch
             {
                 RegisterErrorBox.Visibility = Visibility.Visible;
                 RegisterErrorMessage.Text =
-                    "Network issues. Please check your\n;internet connection and try again.";
+                    "Network issues. Please check your\ninternet connection and try again.";
                 return;
             }
         }

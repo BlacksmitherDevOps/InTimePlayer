@@ -15,28 +15,32 @@
             </LinearGradientBrush>
         </Grid.Background>
         <Grid.RowDefinitions>
-            <RowDefinition Height="150"/>
+            <RowDefinition Height="260"/>
             <RowDefinition/>
         </Grid.RowDefinitions>
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="200"/>
+                <ColumnDefinition Width="240"/>
                 <ColumnDefinition/>
             </Grid.ColumnDefinitions>
-            <Rectangle Margin="3,3,0,0">
+            <Rectangle Margin="10,10,0,10">
                 <Rectangle.Fill>
-                    <ImageBrush x:Name="img_brush"/>
+                    <ImageBrush x:Name="img_brush" Stretch="UniformToFill"/>
                 </Rectangle.Fill>
             </Rectangle>
-            <Grid Grid.Column="1">
+            <Grid Grid.Column="1" Margin="20,10,20,10">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="50"/>
+                    <RowDefinition Height="40"/>
+                    <RowDefinition Height="70"/>
                     <RowDefinition/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="Artist" FontSize="36" Foreground="White"
-                           VerticalAlignment="Center" HorizontalAlignment="Left" Margin="10,0,0,2"/>
-                <TextBlock Name="singerName_tb" Text="Singer Name" FontSize="48" Grid.Row="1" Foreground="White"
-                           HorizontalAlignment="Left" VerticalAlignment="Top" FontFamily="Segoe UI Black" Margin="10,0,0,0"/>
+                <TextBlock Text="Artist" FontSize="24" Foreground="#FFCCCCCC"
+                           VerticalAlignment="Bottom" HorizontalAlignment="Left"/>
+                <TextBlock Name="singerName_tb" Text="Singer Name" FontSize="40" Grid.Row="1" Foreground="White"
+                           HorizontalAlignment="Left" VerticalAlignment="Center" FontFamily="Segoe UI Black"/>
+                <TextBlock Name="singerBio_tb" Text="" Grid.Row="2" Foreground="#FFE0E0E0" FontSize="14"
+                           TextWrapping="Wrap" VerticalAlignment="Top" HorizontalAlignment="Stretch"
+                           LineHeight="20" Margin="0,8,0,0"/>
             </Grid>
         </Grid>
         <StackPanel Name="tape_panel" Grid.Row="1">

@@ -15,6 +15,7 @@ using System.Windows.Navigation;
 using System.Windows.Shapes;
 using InTime.Controls;
 using InTime.ServiceReference1;
+using InTime.Services;
 
 
 namespace InTime
@@ -50,9 +51,12 @@ namespace InTime
         public MainWindow()
         {
             InitializeComponent();
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { var _ = InTime.Services.LocalMusicLibrary.Instance; }
+                catch (Exception ex) { Console.WriteLine("Music library init failed: " + ex.Message); }
+            });
             SetLoginScreen();
-
-
         }
         void SetLoginScreen()
         {
@@ -72,8 +76,8 @@ namespace InTime
 
         private void MainPlayerPage_Control_LogOutCall()
         {
-            if (File.Exists(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log"))
-                File.Delete(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\InTime\\auto.log");
+            if (File.Exists(AppPaths.AutoLoginPath))
+                File.Delete(AppPaths.AutoLoginPath);
             SetLoginScreen();
         }
 

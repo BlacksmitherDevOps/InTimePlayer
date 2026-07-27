@@ -1,6 +1,7 @@
 ﻿using InTime.Controls.Rectangular_Item_Panels;
 using InTime.Controls.Rectangular_Items;
 using InTime.ServiceReference1;
+using InTime.Services;
 using MaterialDesignThemes.Wpf;
 using NAudio.Wave;
 using System;
@@ -31,6 +32,11 @@ namespace InTime.Controls
             state = new AppState(user);
             mainWindow = window;
 
+            state.player.MediaOpened += Player_MediaOpened;
+            state.player.MediaEnded += Player_MediaEnded;
+            state.playTimer.Interval = TimeSpan.FromSeconds(1);
+            state.playTimer.Tick += PlayTimer_Tick;
+
             InitUser(user);
             ShowRecomendsBord();
         }
@@ -59,11 +65,19 @@ namespace InTime.Controls
         }
         public BitmapSource ConvertToImage(byte[] arr)
         {
-            using (MemoryStream ms = new MemoryStream(arr))
+            if (arr == null || arr.Length == 0) return null;
+            try
             {
-                var decoder = BitmapDecoder.Create(ms,
-                    BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                return decoder.Frames[0];
+                using (MemoryStream ms = new MemoryStream(arr))
+                {
+                    var decoder = BitmapDecoder.Create(ms,
+                        BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    return decoder.Frames[0];
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -94,11 +108,17 @@ namespace InTime.Controls
             if (tape_panel.Child.GetType() != typeof(ProgressBar))
                 return;
             noImageList_Control.Init();
-            if (noImageList_Control.CurrentPlaylist.ID == state.currentPlaylist.ID && noImageList_Control.SongList.SelectedIndex < 0&&state.currentSong!=null)
+            if (state.currentPlaylist != null
+                && noImageList_Control.CurrentPlaylist.ID == state.currentPlaylist.ID
+                && noImageList_Control.SongList.SelectedIndex < 0
+                && state.currentSong != null
+                && noImageList_Control.CurrentPlaylist.Songs != null)
             {
-                noImageList_Control.SongList.SelectedIndex = noImageList_Control.CurrentPlaylist.Songs.ToList()
-                    .IndexOf(noImageList_Control.CurrentPlaylist.Songs.Where(n => n.ID == state.currentSong.ID)
-                        .First());
+                Song match = noImageList_Control.CurrentPlaylist.Songs.FirstOrDefault(n => n.ID == state.currentSong.ID);
+                if (match != null)
+                {
+                    noImageList_Control.SongList.SelectedIndex = Array.IndexOf(noImageList_Control.CurrentPlaylist.Songs, match);
+                }
             }
             tape_panel.Child = noImageList_Control;
             state.Current_Tab = noImageList_Control;
@@ -151,31 +171,41 @@ namespace InTime.Controls
             playlist.Init();
             tape_panel.Child = playlist;
             state.Current_Tab = playlist;
-            if (playlist.SongList.SelectedIndex < 0)
+            if (playlist.SongList.SelectedIndex < 0
+                && state.currentPlaylist != null
+                && state.currentSong != null
+                && playlist.CurrentPlaylist.ID == state.currentPlaylist.ID
+                && playlist.CurrentPlaylist.Songs != null)
             {
-                if (playlist.CurrentPlaylist.ID == state.currentPlaylist.ID)
+                Song match = playlist.CurrentPlaylist.Songs.FirstOrDefault(n => n.ID == state.currentSong.ID);
+                if (match != null)
                 {
-                    playlist.SongList.SelectedIndex = playlist.CurrentPlaylist.Songs.ToList().IndexOf(playlist.CurrentPlaylist.Songs.Where(n => n.ID == state.currentSong.ID).First());
+                    playlist.SongList.SelectedIndex = Array.IndexOf(playlist.CurrentPlaylist.Songs, match);
                 }
             }
         }
 
         private void Playlist_OnSongPaused()
         {
-            if (state.player.CanPause)
+            if (state.IsPlaying)
             {
-                state.player.Pause();
+                if (state.player.CanPause) state.player.Pause();
+                state.playTimer.Stop();
+                state.IsPlaying = false;
+            }
+            else
+            {
+                state.player.Play();
+                state.playTimer.Start();
                 state.IsPlaying = true;
             }
         }
 
         private void Playlist_OnSongPlaying(Song_Playlist playlist, int songId, Song song)
         {
-            
             state.currentSong = song;
             state.currentPlaylist = playlist;
             PlaySongByID(songId);
-
         }
 
         private async void UserPlaylistChanged()
@@ -211,56 +241,52 @@ namespace InTime.Controls
         }
 
         #region PlaySong
-        async void PlaySongByID(int ID)
+        void PlaySongByID(int ID)
         {
+            string path = LocalMusicLibrary.Instance.GetSongPath(ID);
+            if (path == null) return;
 
-                if (state.player.CanPause)
-                {
-                    state.player.Pause();
-                    state.player.Close();
-                    state.playTimer.Tick -= PlayTimer_Tick;
-                }
-                Service1Client client = new Service1Client();
-                string path = Environment.CurrentDirectory + "\\temp.mp3";
-                byte[] file = await client.GetTrackAsync(state.user.ID, ID);
-                if (state.currentSong.ID != ID)
-                    return;
-                File.WriteAllBytes(path, file);
-                if (state.currentSong.ID != ID)
-                    return;
-                PlaySong(path);
-                client.Close();
-
-                state.IsPlaying = true;
-        }
-        void PlaySong(string path)
-        {
+            state.playTimer.Stop();
             state.player.Stop();
+            state.player.Close();
             state.player.Open(new Uri(path));
-            state.player.MediaOpened += Player_MediaOpened;
-            state.player.MediaEnded += Player_MediaEnded;
             state.player.Volume = SoundSlider.Value;
             state.player.Play();
+            state.IsPlaying = true;
+
+            UserStateStore.Instance.AddRecentlyPlayed(ID);
         }
 
-        private async void Player_MediaOpened(object sender, EventArgs e)
+        private void Player_MediaOpened(object sender, EventArgs e)
         {
-            Service1Client client = new Service1Client();
             try
             {
-                foreach (Song_Singer singer in state.currentSong.Singers)
+                if (state.currentSong?.Singers != null)
                 {
-                    singerBottomField.Text=singer==state.currentSong.Singers[state.currentSong.Singers.Length-1]? singer.Name:singer.Name + ",";
+                    singerBottomField.Text = string.Join(", ", state.currentSong.Singers.Select(s => s.Name));
                 }
-                songBottomField.Text = state.currentSong.Title;
-                bottomMaxDuration_tb.Text = state.currentSong.Duration.ToString(@"mm\:ss");
-                songImg.Source = ConvertToImage(await client.GetAlbumImageAsync(state.currentSong.Album.ID));
-                bottomDuration_slider.Value = 0;
-                bottomDuration_slider.Maximum = state.player.NaturalDuration.TimeSpan.TotalSeconds;
-                state.playTimer.Interval = TimeSpan.FromSeconds(1);
-                state.playTimer.Tick += PlayTimer_Tick;
-                Console.WriteLine(bottomDuration_slider.Value);
-                Console.WriteLine(bottomDuration_slider.Maximum);
+                songBottomField.Text = state.currentSong?.Title ?? "";
+                TimeSpan durationFromMedia = state.player.NaturalDuration.HasTimeSpan
+                    ? state.player.NaturalDuration.TimeSpan
+                    : (state.currentSong?.Duration ?? TimeSpan.Zero);
+                if (state.currentSong != null && durationFromMedia > TimeSpan.Zero)
+                    state.currentSong.Duration = durationFromMedia;
+                bottomMaxDuration_tb.Text = durationFromMedia.ToString(@"mm\:ss");
+
+                if (state.currentSong?.Album?.Image != null)
+                    songImg.Source = ConvertToImage(state.currentSong.Album.Image);
+                else if (LocalMusicLibrary.Instance.DefaultCover != null)
+                    songImg.Source = ConvertToImage(LocalMusicLibrary.Instance.DefaultCover);
+
+                _suppressSliderSeek = true;
+                try
+                {
+                    bottomDuration_slider.Maximum = state.player.NaturalDuration.HasTimeSpan
+                        ? state.player.NaturalDuration.TimeSpan.TotalSeconds
+                        : 0;
+                    bottomDuration_slider.Value = 0;
+                }
+                finally { _suppressSliderSeek = false; }
                 state.playTimer.Start();
             }
             catch (Exception ex)
@@ -271,13 +297,13 @@ namespace InTime.Controls
 
         private void PlayTimer_Tick(object sender, EventArgs e)
         {
-            if (state.player.Position.Seconds < 10)
-                bottomCurrentDuration_tb.Text = $"{state.player.Position.Minutes}:" + $"0{state.player.Position.Seconds}";
-            else
-            {
-                bottomCurrentDuration_tb.Text = $"{state.player.Position.Minutes}:" + $"{state.player.Position.Seconds}";
-            }
-            bottomDuration_slider.Value += 1;
+            TimeSpan pos = state.player.Position;
+            bottomCurrentDuration_tb.Text = pos.ToString(@"mm\:ss");
+            if (state.dragStarted) return;
+
+            _suppressSliderSeek = true;
+            try { bottomDuration_slider.Value = pos.TotalSeconds; }
+            finally { _suppressSliderSeek = false; }
         }
 
         private void Player_MediaEnded(object sender, EventArgs e)
@@ -286,111 +312,70 @@ namespace InTime.Controls
             {
                 Next_btn_MouseLeftButtonUp(this, null);
             }
-            else
+            else if (state.currentSong != null)
             {
-                Playlist_OnSongPlaying(state.currentPlaylist,
-                    state.currentPlaylist.Songs[Array.IndexOf(state.currentPlaylist.Songs, state.currentSong)].ID,
-                    state.currentPlaylist.Songs[Array.IndexOf(state.currentPlaylist.Songs, state.currentSong)]);
+                Playlist_OnSongPlaying(state.currentPlaylist, state.currentSong.ID, state.currentSong);
             }
         }
         private void Next_btn_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (state.player.HasAudio)
-            {
-                state.playTimer.Stop();
-                if (Array.IndexOf(state.currentPlaylist.Songs, state.currentSong) ==
-                    state.currentPlaylist.Songs.Length - 1)
-                {
-                    Playlist_OnSongPlaying(state.currentPlaylist, state.currentPlaylist.Songs[0].ID,
-                        state.currentPlaylist.Songs[0]);
-                    ChangeIndex("0");
-                }
-                else
-                {
-                    Playlist_OnSongPlaying(state.currentPlaylist,
-                        state.currentPlaylist.Songs[Array.IndexOf(state.currentPlaylist.Songs, state.currentSong) + 1].ID,
-                        state.currentPlaylist.Songs[Array.IndexOf(state.currentPlaylist.Songs, state.currentSong) + 1]);
-                    ChangeIndex("+");
-                }
-            }
+            if (!state.player.HasAudio) return;
+            if (state.currentPlaylist?.Songs == null || state.currentPlaylist.Songs.Length == 0) return;
+
+            state.playTimer.Stop();
+            int idx = Array.IndexOf(state.currentPlaylist.Songs, state.currentSong);
+            int nextIdx = (idx < 0 || idx >= state.currentPlaylist.Songs.Length - 1) ? 0 : idx + 1;
+            Song next = state.currentPlaylist.Songs[nextIdx];
+            Playlist_OnSongPlaying(state.currentPlaylist, next.ID, next);
+            ChangeIndex(nextIdx == 0 ? "0" : "+");
         }
         private void Prev_btn_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (state.player.HasAudio)
-            {
-                state.playTimer.Stop();
-                if (state.player.Position >= TimeSpan.FromSeconds(5))
-                {
-                    bottomCurrentDuration_tb.Text = "0:00";
-                    state.player.Position = TimeSpan.FromSeconds(0);
-                    bottomDuration_slider.Value = 0;
-                    state.playTimer.Start();
-                }
-                else
-                {
-                    if (state.currentSong == state.currentPlaylist.Songs[0])
-                    {
-                        bottomCurrentDuration_tb.Text = "0:00";
-                        state.player.Position = TimeSpan.FromSeconds(0);
-                        bottomDuration_slider.Value = 0;
-                        state.playTimer.Start();
-                    }
-                    else
-                    {
-                        Playlist_OnSongPlaying(state.currentPlaylist,
-                            state.currentPlaylist.Songs[Array.IndexOf(state.currentPlaylist.Songs, state.currentSong) - 1].ID,
-                            state.currentPlaylist.Songs[Array.IndexOf(state.currentPlaylist.Songs, state.currentSong) - 1]);
-                        ChangeIndex("-");
-                    }
+            if (!state.player.HasAudio) return;
+            if (state.currentPlaylist?.Songs == null || state.currentPlaylist.Songs.Length == 0) return;
 
-                }
+            state.playTimer.Stop();
+            int idx = Array.IndexOf(state.currentPlaylist.Songs, state.currentSong);
+
+            if (state.player.Position >= TimeSpan.FromSeconds(5) || idx <= 0)
+            {
+                bottomCurrentDuration_tb.Text = "0:00";
+                state.player.Position = TimeSpan.Zero;
+                bottomDuration_slider.Value = 0;
+                state.playTimer.Start();
+                return;
             }
+
+            Song prev = state.currentPlaylist.Songs[idx - 1];
+            Playlist_OnSongPlaying(state.currentPlaylist, prev.ID, prev);
+            ChangeIndex("-");
         }
         #endregion
 
         private void ChangeIndex(string value)
         {
-            if (state.Current_Tab != null)
+            if (state.Current_Tab is PlaylistGrid pg
+                && pg.SongList.SelectedIndex >= 0
+                && pg.CurrentPlaylist == state.currentPlaylist)
             {
-                if (state.Current_Tab is PlaylistGrid)
-                {
-                    if ((state.Current_Tab as PlaylistGrid).SongList.SelectedIndex >= 0)
-                    {
-                        if (((state.Current_Tab as PlaylistGrid).CurrentPlaylist) == state.currentPlaylist)
-                        {
-                            (state.Current_Tab as PlaylistGrid).SongList.SelectedIndex = value == "0"?0: value == "+"?
-                                (state.Current_Tab as PlaylistGrid).SongList.SelectedIndex + 1:
-                                (state.Current_Tab as PlaylistGrid).SongList.SelectedIndex - 1;
-                        }
-                    }
-                }
-                else if (state.Current_Tab is NoImageList_Control)
-                {
-                    if ((state.Current_Tab as NoImageList_Control).SongList.SelectedIndex >= 0)
-                    {
-                        if (((state.Current_Tab as NoImageList_Control).CurrentPlaylist) == state.currentPlaylist)
-                        {
-                            (state.Current_Tab as NoImageList_Control).SongList.SelectedIndex = value == "0" ? 0 : value == "+" ?
-                                (state.Current_Tab as NoImageList_Control).SongList.SelectedIndex + 1 :
-                                (state.Current_Tab as NoImageList_Control).SongList.SelectedIndex - 1;
-                        }
-                    }
-                }
-                else if (state.Current_Tab is SingerPage_Control)
-                {
-                    Console.WriteLine("Singer page");
-                    foreach (var child in (state.Current_Tab as SingerPage_Control).albums_panel.Children)
-                    {
-                        if (child is AlbumGrid)
-                        {
-                            if ((child as AlbumGrid).songs_lb.SelectedIndex >= 0)
-                            {
-                                Console.WriteLine(((child as AlbumGrid).songs_lb.SelectedItem as Song).Title);
-                            }
-                        }
-                    }
-                }
+                pg.SongList.SelectedIndex = ApplyIndexShift(pg.SongList.SelectedIndex, value);
+            }
+            else if (state.Current_Tab is NoImageList_Control nl
+                     && nl.SongList.SelectedIndex >= 0
+                     && nl.CurrentPlaylist == state.currentPlaylist)
+            {
+                nl.SongList.SelectedIndex = ApplyIndexShift(nl.SongList.SelectedIndex, value);
+            }
+        }
 
+        private static int ApplyIndexShift(int current, string op)
+        {
+            switch (op)
+            {
+                case "0": return 0;
+                case "+": return current + 1;
+                case "-": return current - 1;
+                default: return current;
             }
         }
 
@@ -851,7 +836,7 @@ namespace InTime.Controls
             AddPlaylistItem.Playlist = new Song_Playlist();
             AddPlaylistItem.Playlist.Creator = state.user;
             ImageBrush ib = new ImageBrush();
-            ib.ImageSource = new BitmapImage(new Uri(Environment.CurrentDirectory.Substring(0, Environment.CurrentDirectory.LastIndexOf("InTime")) + @"InTime\Assets\playlisticon.png"));
+            ib.ImageSource = new BitmapImage(new Uri(Path.Combine(AppPaths.AssetsRoot, "playlisticon.png")));
             AddPlaylistItem.PlaylistImg.Fill = ib;
             AddPlaylistItem.PlaylistNameBox.Text = "";
             AddPlaylistItem.Visibility = Visibility.Hidden;
@@ -867,7 +852,7 @@ namespace InTime.Controls
             AddPlaylistItem.Playlist = new Song_Playlist();
             AddPlaylistItem.Playlist.Creator = state.user;
             ImageBrush ib = new ImageBrush();
-            ib.ImageSource = new BitmapImage(new Uri(Environment.CurrentDirectory.Substring(0, Environment.CurrentDirectory.LastIndexOf("InTime")) + @"InTime\Assets\playlisticon.png"));
+            ib.ImageSource = new BitmapImage(new Uri(Path.Combine(AppPaths.AssetsRoot, "playlisticon.png")));
             AddPlaylistItem.PlaylistImg.Fill = ib;
             AddPlaylistItem.PlaylistNameBox.Text = "";
             AddPlaylistItem.Visibility = Visibility.Hidden;
@@ -885,23 +870,20 @@ namespace InTime.Controls
         {
             try
             {
+                Song_Playlist target = PlaylistBox.SelectedItem as Song_Playlist;
+                if (target == null) return;
+
                 Service1Client client = new Service1Client();
-                if (await client.DeletePlaylistAsync((PlaylistBox.SelectedItem as Song_Playlist).ID))
-                {
-                    state.Playlists.Remove((PlaylistBox.SelectedItem as Song_Playlist));
-                    if (PlaylistBox.SelectedIndex > 0)
-                    {
-                        OpenPlaylist((PlaylistBox.Items[PlaylistBox.SelectedIndex-1] as Song_Playlist).ID);
-                        PlaylistBox.SelectedIndex -= 1;
-                    }
-                    else
-                    {
-                        OpenPlaylist((PlaylistBox.Items[PlaylistBox.SelectedIndex+1] as Song_Playlist).ID);
-                        PlaylistBox.SelectedIndex += 1;
-                    }
-                    PlaylistBox.ItemsSource = state.Playlists;
-                    //PlaylistBox.Items.Remove(PlaylistBox.SelectedItem as Song_Playlist);
-                }
+                if (!await client.DeletePlaylistAsync(target.ID)) return;
+
+                int removedIdx = state.Playlists.IndexOf(target);
+                state.Playlists.Remove(target);
+
+                if (state.Playlists.Count == 0) return;
+
+                int nextIdx = Math.Min(Math.Max(removedIdx, 0), state.Playlists.Count - 1);
+                OpenPlaylist(state.Playlists[nextIdx].ID);
+                PlaylistBox.SelectedIndex = nextIdx;
             }
             catch (Exception ex)
             {
@@ -1098,13 +1080,13 @@ namespace InTime.Controls
 
         #region SongSlider
 
+        private bool _suppressSliderSeek;
+
         private void BottomDuration_slider_OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (!state.dragStarted)
-            {
-                state.player.Position = TimeSpan.FromSeconds(bottomDuration_slider.Value);
-                state.dragStarted = true;
-            }
+            if (_suppressSliderSeek) return;
+            if (!state.dragStarted) return;
+            state.player.Position = TimeSpan.FromSeconds(bottomDuration_slider.Value);
         }
 
         private void BottomDuration_slider_OnDragStarted(object sender, DragStartedEventArgs e)
@@ -1114,7 +1096,7 @@ namespace InTime.Controls
 
         private void BottomDuration_slider_OnDragCompleted(object sender, DragCompletedEventArgs e)
         {
-            bottomDuration_slider.Value = ((Slider)sender).Value;
+            state.player.Position = TimeSpan.FromSeconds(((Slider)sender).Value);
             state.dragStarted = false;
         }
 

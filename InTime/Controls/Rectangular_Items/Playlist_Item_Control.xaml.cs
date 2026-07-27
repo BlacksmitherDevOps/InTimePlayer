@@ -30,18 +30,26 @@ namespace InTime.Controls
         {
             InitializeComponent();
             id = playlist.ID;
-            if(playlist.Image != null)
-                main_image.Source = ConvertToImage(playlist.Image);
+            BitmapSource image = ConvertToImage(playlist.Image);
+            if (image != null) main_image.Source = image;
             playlist_name_tb.Text = playlist.Title;
-            author_name_tb.Text = playlist.Creator.NickName;
+            author_name_tb.Text = playlist.Creator?.NickName ?? "";
         }
         BitmapSource ConvertToImage(byte[] arr)
         {
-            using (MemoryStream ms = new MemoryStream(arr))
+            if (arr == null || arr.Length == 0) return null;
+            try
             {
-                var decoder = BitmapDecoder.Create(ms,
-                    BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                return decoder.Frames[0];
+                using (MemoryStream ms = new MemoryStream(arr))
+                {
+                    var decoder = BitmapDecoder.Create(ms,
+                        BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    return decoder.Frames[0];
+                }
+            }
+            catch
+            {
+                return null;
             }
         }
 

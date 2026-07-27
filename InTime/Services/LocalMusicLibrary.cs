@@ -1,0 +1,440 @@
+using InTime.ServiceReference1;
+using NAudio.Wave;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Windows.Media.Imaging;
+
+namespace InTime.Services
+{
+    public class LocalMusicLibrary
+    {
+        private static readonly Lazy<LocalMusicLibrary> _instance = new Lazy<LocalMusicLibrary>(() => new LocalMusicLibrary());
+        public static LocalMusicLibrary Instance => _instance.Value;
+
+        private static readonly string[] AudioExtensions = { ".mp3" };
+        private static readonly string[] ImageExtensions = { ".jpg", ".jpeg", ".png" };
+
+        private static readonly Regex YearPrefix = new Regex(@"^\s*\(?\d{4}\)?\s*[-_.]?\s*", RegexOptions.Compiled);
+        private static readonly Regex TrackNumberPrefix = new Regex(@"^\s*\d{1,3}\s*[\.\-_]?\s*", RegexOptions.Compiled);
+        private static readonly Regex ArtistAlbumSplit = new Regex(@"\s+-\s+", RegexOptions.Compiled);
+
+        private static readonly Dictionary<string, string> ArtistGenre = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "Avicii",              "House" },
+            { "Hardwell",            "House" },
+            { "Armin van Buuren",    "House" },
+            { "Timo Maas",           "House" },
+            { "Dual Sessions",       "House" },
+            { "Sum41",               "Rock"  },
+            { "Sum 41",              "Rock"  },
+            { "Green Day",           "Rock"  },
+            { "Bring Me The Horizon","Rock"  },
+            { "OOMPH!",              "Rock"  },
+            { "Кино",                "Rock"  },
+            { "Transcendence",       "Rock"  },
+            { "Ariana Grande",       "Pop"   },
+            { "Dua Lipa",            "Pop"   },
+            { "Taylor Swift",        "Pop"   },
+            { "Arash",               "Pop"   },
+            { "Louis Armstrong",     "Jazz"  }
+        };
+
+        private readonly Dictionary<int, Song> _songsById = new Dictionary<int, Song>();
+        private readonly Dictionary<int, string> _songPaths = new Dictionary<int, string>();
+        private readonly Dictionary<int, Singer_Album> _albumsById = new Dictionary<int, Singer_Album>();
+        private readonly Dictionary<int, Song_Singer> _singersById = new Dictionary<int, Song_Singer>();
+        private readonly Dictionary<int, Song_Playlist> _systemPlaylistsById = new Dictionary<int, Song_Playlist>();
+
+        private byte[] _defaultCover;
+
+        public IReadOnlyDictionary<int, Song> Songs => _songsById;
+        public IReadOnlyDictionary<int, Singer_Album> Albums => _albumsById;
+        public IReadOnlyDictionary<int, Song_Singer> Singers => _singersById;
+        public IReadOnlyDictionary<int, Song_Playlist> SystemPlaylists => _systemPlaylistsById;
+
+        private LocalMusicLibrary()
+        {
+            Scan();
+            PrefetchDurationsAsync();
+        }
+
+        public string GetSongPath(int songId)
+        {
+            return _songPaths.TryGetValue(songId, out string path) ? path : null;
+        }
+
+        public byte[] DefaultCover => _defaultCover ?? (_defaultCover = LoadDefaultCover());
+
+        private void Scan()
+        {
+            string root = AppPaths.MusicRoot;
+            _defaultCover = LoadDefaultCover();
+
+            foreach (string dir in Directory.EnumerateDirectories(root))
+            {
+                ProcessTopLevelDirectory(dir);
+            }
+
+            foreach (Song_Singer singer in _singersById.Values)
+            {
+                singer.Albums = singer.Albums?.OrderBy(a => a.Title, StringComparer.OrdinalIgnoreCase).ToArray()
+                                ?? Array.Empty<Singer_Album>();
+            }
+
+            BuildSystemPlaylists();
+        }
+
+        private void ProcessTopLevelDirectory(string dir)
+        {
+            string folderName = new DirectoryInfo(dir).Name;
+            string artistName;
+            string albumName = null;
+
+            Match m = ArtistAlbumSplit.Match(folderName);
+            if (m.Success && !Directory.EnumerateDirectories(dir).Any())
+            {
+                artistName = folderName.Substring(0, m.Index).Trim();
+                albumName = folderName.Substring(m.Index + m.Length).Trim();
+                albumName = StripYearPrefix(albumName);
+            }
+            else
+            {
+                artistName = folderName.Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(artistName)) return;
+
+            Song_Singer singer = GetOrCreateSinger(artistName, dir);
+
+            if (albumName != null)
+            {
+                IngestAlbum(singer, albumName, dir, dir);
+            }
+            else
+            {
+                List<string> directMp3s = EnumerateAudio(dir).ToList();
+                if (directMp3s.Count > 0)
+                {
+                    IngestAlbum(singer, "Singles", dir, dir, directMp3s);
+                }
+                foreach (string subDir in Directory.EnumerateDirectories(dir))
+                {
+                    string subName = StripYearPrefix(new DirectoryInfo(subDir).Name);
+                    Match s = ArtistAlbumSplit.Match(subName);
+                    if (s.Success) subName = subName.Substring(s.Index + s.Length).Trim();
+                    IngestAlbum(singer, subName, subDir, dir);
+                }
+            }
+        }
+
+        private Song_Singer GetOrCreateSinger(string name, string artistFolder)
+        {
+            Song_Singer existing = _singersById.Values.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (existing != null) return existing;
+
+            int id = StableId("singer:" + name.ToLowerInvariant(), _singersById.ContainsKey);
+            ArtistMetadata.Entry meta = ArtistMetadata.Get(name);
+
+            // Prefer cached web image if we already downloaded it; otherwise fall back to folder cover.
+            // First-run web download happens later in the background prefetch task.
+            byte[] image = ArtistMetadata.LoadCachedImage(name)
+                           ?? LoadCover(artistFolder, name)
+                           ?? DefaultCover;
+
+            Song_Singer singer = new Song_Singer
+            {
+                ID = id,
+                Name = name,
+                Description = meta?.Bio ?? $"{name} — local library artist. No bio available offline.",
+                Image = image,
+                Albums = Array.Empty<Singer_Album>()
+            };
+            _singersById[id] = singer;
+            return singer;
+        }
+
+        private void IngestAlbum(Song_Singer singer, string albumTitle, string albumFolder, string artistFolder, List<string> trackPaths = null)
+        {
+            List<string> tracks = trackPaths ?? EnumerateAudio(albumFolder).ToList();
+            if (tracks.Count == 0) return;
+
+            int albumId = StableId("album:" + singer.Name.ToLowerInvariant() + "/" + albumTitle.ToLowerInvariant(), _albumsById.ContainsKey);
+            byte[] cover = LoadCover(albumFolder, albumTitle) ?? LoadCover(artistFolder, albumTitle) ?? singer.Image ?? DefaultCover;
+
+            Singer_Album album = new Singer_Album
+            {
+                ID = albumId,
+                Title = albumTitle,
+                Singer = singer,
+                Image = cover
+            };
+
+            string genre = ArtistGenre.TryGetValue(singer.Name, out string g) ? g : "Other";
+            List<Song> songs = new List<Song>(tracks.Count);
+            foreach (string trackPath in tracks.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                Song song = BuildSong(trackPath, singer, album, genre);
+                songs.Add(song);
+            }
+
+            album.Songs = songs.ToArray();
+            _albumsById[albumId] = album;
+
+            singer.Albums = (singer.Albums ?? Array.Empty<Singer_Album>()).Concat(new[] { album }).ToArray();
+        }
+
+        private Song BuildSong(string path, Song_Singer singer, Singer_Album album, string genre)
+        {
+            int id = StableId("song:" + path.ToLowerInvariant(), _songsById.ContainsKey);
+            string title = CleanSongTitle(Path.GetFileNameWithoutExtension(path), singer.Name);
+
+            Song song = new Song
+            {
+                ID = id,
+                Title = title,
+                Album = album,
+                Singers = new[] { singer },
+                Genre = genre,
+                Image = album.Image,
+                Duration = TimeSpan.Zero,
+                TotalListens = 0,
+                Verification = true,
+                Songs = Array.Empty<Song>()
+            };
+            _songsById[id] = song;
+            _songPaths[id] = path;
+            return song;
+        }
+
+        public TimeSpan EnsureDuration(int songId)
+        {
+            if (!_songsById.TryGetValue(songId, out Song song)) return TimeSpan.Zero;
+            if (song.Duration > TimeSpan.Zero) return song.Duration;
+            string path = _songPaths.TryGetValue(songId, out string p) ? p : null;
+            if (path == null) return TimeSpan.Zero;
+            song.Duration = ReadDurationSafe(path);
+            return song.Duration;
+        }
+
+        public void PrefetchDurationsAsync()
+        {
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                foreach (Song_Singer singer in _singersById.Values)
+                {
+                    if (ArtistMetadata.LoadCachedImage(singer.Name) != null) continue;
+                    ArtistMetadata.Entry meta = ArtistMetadata.Get(singer.Name);
+                    if (meta?.WikipediaTitle == null) continue;
+                    byte[] downloaded = ArtistMetadata.DownloadAndCacheImage(singer.Name, meta.WikipediaTitle);
+                    if (downloaded != null && TryDecode(downloaded) != null)
+                    {
+                        singer.Image = downloaded;
+                    }
+                }
+
+                foreach (KeyValuePair<int, string> entry in _songPaths)
+                {
+                    if (_songsById.TryGetValue(entry.Key, out Song s) && s.Duration == TimeSpan.Zero)
+                    {
+                        s.Duration = ReadDurationSafe(entry.Value);
+                    }
+                }
+            });
+        }
+
+        private static BitmapSource TryDecode(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return null;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(bytes))
+                {
+                    BitmapDecoder decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                    return decoder.Frames[0];
+                }
+            }
+            catch { return null; }
+        }
+
+        private void BuildSystemPlaylists()
+        {
+            Client_User systemCreator = new Client_User { ID = 0, NickName = "InTime" };
+
+            foreach (string genre in new[] { "House", "Rock", "Pop" })
+            {
+                List<Song> picks = _songsById.Values
+                    .Where(s => string.Equals(s.Genre, genre, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(s => s.Singers != null && s.Singers.Length > 0 ? s.Singers[0].Name : "", StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(s => s.Album?.Title ?? "", StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(s => s.Title, StringComparer.OrdinalIgnoreCase)
+                    .Take(20)
+                    .ToList();
+                if (picks.Count == 0) continue;
+
+                int id = StableId("genre:" + genre, _systemPlaylistsById.ContainsKey);
+                Song_Playlist playlist = new Song_Playlist
+                {
+                    ID = id,
+                    Title = GenreDisplayTitle(genre),
+                    Songs = picks.ToArray(),
+                    Image = picks[0].Album?.Image ?? DefaultCover,
+                    Creator = systemCreator,
+                    CreationDate = new DateTime(2021, 1, 1),
+                    PreLoaded = true,
+                    Custom = false,
+                    Singers = picks.Where(s => s.Singers != null && s.Singers.Length > 0)
+                                   .Select(s => s.Singers[0])
+                                   .Distinct()
+                                   .ToArray()
+                };
+                _systemPlaylistsById[id] = playlist;
+            }
+        }
+
+        private static string GenreDisplayTitle(string genre)
+        {
+            switch (genre)
+            {
+                case "House": return "House Vibes";
+                case "Rock":  return "Rock Forever";
+                case "Pop":   return "Pop Hits";
+                default:      return genre;
+            }
+        }
+
+        public Song_Playlist BuildSpecialForYouPlaylist()
+        {
+            Random rng = new Random(DateTime.Today.GetHashCode());
+            List<Song> picks = _songsById.Values
+                .OrderBy(_ => rng.Next())
+                .Take(15)
+                .ToList();
+            return new Song_Playlist
+            {
+                ID = StableId("special-for-you", _ => false),
+                Title = "Special For You",
+                Songs = picks.ToArray(),
+                Image = picks.FirstOrDefault()?.Album?.Image ?? DefaultCover,
+                Creator = new Client_User { ID = 0, NickName = "InTime" },
+                CreationDate = DateTime.Today,
+                PreLoaded = true,
+                Singers = picks.Where(s => s.Singers != null && s.Singers.Length > 0)
+                               .Select(s => s.Singers[0])
+                               .Distinct()
+                               .ToArray()
+            };
+        }
+
+        private static IEnumerable<string> EnumerateAudio(string dir)
+        {
+            return Directory.EnumerateFiles(dir)
+                .Where(f => AudioExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase));
+        }
+
+        private static byte[] LoadCover(string folder, string preferredNameHint)
+        {
+            if (!Directory.Exists(folder)) return null;
+
+            List<string> candidates = Directory.EnumerateFiles(folder)
+                .Where(f => ImageExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                .OrderByDescending(c => ScoreNameMatch(Path.GetFileNameWithoutExtension(c), preferredNameHint))
+                .ToList();
+
+            foreach (string candidate in candidates)
+            {
+                byte[] bytes = TryReadAndValidateImage(candidate);
+                if (bytes != null) return bytes;
+            }
+            return null;
+        }
+
+        private static byte[] TryReadAndValidateImage(string path)
+        {
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                using (MemoryStream ms = new MemoryStream(bytes))
+                {
+                    BitmapDecoder.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                }
+                return bytes;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static int ScoreNameMatch(string fileName, string hint)
+        {
+            if (string.IsNullOrWhiteSpace(hint) || string.IsNullOrWhiteSpace(fileName)) return 0;
+            string fn = fileName.ToLowerInvariant();
+            string h = hint.ToLowerInvariant();
+            if (fn.Contains(h)) return 100;
+            int score = 0;
+            foreach (string token in h.Split(' ', '-', '_'))
+            {
+                if (token.Length >= 3 && fn.Contains(token)) score += 10;
+            }
+            return score;
+        }
+
+        private static TimeSpan ReadDurationSafe(string path)
+        {
+            try
+            {
+                using (Mp3FileReader reader = new Mp3FileReader(path))
+                {
+                    return reader.TotalTime;
+                }
+            }
+            catch
+            {
+                return TimeSpan.Zero;
+            }
+        }
+
+        private static string CleanSongTitle(string raw, string artistName)
+        {
+            string title = raw ?? "";
+            title = TrackNumberPrefix.Replace(title, "");
+            string artistPrefix = artistName + " - ";
+            if (title.StartsWith(artistPrefix, StringComparison.OrdinalIgnoreCase))
+                title = title.Substring(artistPrefix.Length);
+            return title.Trim();
+        }
+
+        private static string StripYearPrefix(string name)
+        {
+            return YearPrefix.Replace(name ?? "", "").Trim();
+        }
+
+        private byte[] LoadDefaultCover()
+        {
+            try
+            {
+                string path = Path.Combine(AppPaths.AssetsRoot, "song.jpg");
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static int StableId(string seed, Func<int, bool> isTaken)
+        {
+            int id = unchecked(seed.GetHashCode() & 0x7FFFFFFF);
+            if (id == 0) id = 1;
+            while (isTaken(id))
+            {
+                id = unchecked(id + 1) & 0x7FFFFFFF;
+                if (id == 0) id = 1;
+            }
+            return id;
+        }
+    }
+}

@@ -17,6 +17,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
 using InTime.ServiceReference1;
+using InTime.Services;
 using Microsoft.Win32;
 
 namespace InTime.Controls
@@ -40,8 +41,7 @@ namespace InTime.Controls
             if (CurrentUser.Image != null) 
                 AvatarImgBrush.ImageSource= ConvertToImage(CurrentUser.Image);
             else
-                AvatarImgBrush.ImageSource= new BitmapImage(new Uri(
-                    Environment.CurrentDirectory.Substring(0, Environment.CurrentDirectory.LastIndexOf("InTime")) + @"InTime\Assets\profile.jpg"));
+                AvatarImgBrush.ImageSource = new BitmapImage(new Uri(System.IO.Path.Combine(AppPaths.AssetsRoot, "profile.jpg")));
         }
         private void AvatarPickerMouseEnter(object sender, MouseEventArgs e)
         {
