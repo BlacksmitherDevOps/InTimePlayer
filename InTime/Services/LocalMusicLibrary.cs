@@ -196,8 +196,9 @@ namespace InTime.Services
                         Image = PlaceholderArt.CreateCover("album:" + albumSeed)
                     };
 
-                    List<Song> songs = new List<Song>(demoAlbum.Tracks.Length);
-                    foreach (string title in demoAlbum.Tracks)
+                    string[] trackTitles = DemoCatalog.TracksFor(demoArtist, demoAlbum);
+                    List<Song> songs = new List<Song>(trackTitles.Length);
+                    foreach (string title in trackTitles)
                     {
                         string songSeed = albumSeed + "/" + title;
                         int songId = StableId("demo:song:" + songSeed.ToLowerInvariant(), _songsById.ContainsKey);
@@ -365,7 +366,7 @@ namespace InTime.Services
         {
             Client_User systemCreator = new Client_User { ID = 0, NickName = "InTime" };
 
-            foreach (string genre in new[] { "House", "Rock", "Pop", "Jazz" })
+            foreach (string genre in GenreTitles.Keys)
             {
                 List<Song> picks = _songsById.Values
                     .Where(s => string.Equals(s.Genre, genre, StringComparison.OrdinalIgnoreCase))
@@ -396,16 +397,27 @@ namespace InTime.Services
             }
         }
 
-        private static string GenreDisplayTitle(string genre)
-        {
-            switch (genre)
+        // The genres that get an auto-generated playlist, and what that playlist is called.
+        // Real artists are mapped to a genre by ArtistGenre above; demo artists carry
+        // their own genre in DemoCatalog.
+        public static readonly Dictionary<string, string> GenreTitles =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                case "House": return "House Vibes";
-                case "Rock":  return "Rock Forever";
-                case "Pop":   return "Pop Hits";
-                case "Jazz":  return "Jazz Corner";
-                default:      return genre;
-            }
+                { "House",   "House Vibes"        },
+                { "Rock",    "Rock Forever"       },
+                { "Pop",     "Pop Hits"           },
+                { "Jazz",    "Jazz Corner"        },
+                { "Hip-Hop", "Hip-Hop Heat"       },
+                { "R&B",     "Smooth R&B"         },
+                { "Indie",   "Indie Discoveries"  },
+                { "Metal",   "Metal Works"        },
+                { "Folk",    "Folk & Acoustic"    },
+                { "Ambient", "Ambient Focus"      }
+            };
+
+        public static string GenreDisplayTitle(string genre)
+        {
+            return GenreTitles.TryGetValue(genre ?? "", out string title) ? title : genre;
         }
 
         public Song_Playlist BuildSpecialForYouPlaylist()

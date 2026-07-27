@@ -439,21 +439,10 @@ namespace InTime.ServiceReference1
 
         private static Song_Playlist[] BuildGenrePlaylists(string genre)
         {
+            string title = LocalMusicLibrary.GenreDisplayTitle(genre);
             return Library.SystemPlaylists.Values
-                .Where(p => string.Equals(p.Title, GenreDisplayTitle(genre), StringComparison.OrdinalIgnoreCase))
+                .Where(p => string.Equals(p.Title, title, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
-        }
-
-        private static string GenreDisplayTitle(string genre)
-        {
-            switch (genre)
-            {
-                case "House": return "House Vibes";
-                case "Rock":  return "Rock Forever";
-                case "Pop":   return "Pop Hits";
-                case "Jazz":  return "Jazz Corner";
-                default:      return genre;
-            }
         }
     }
 }

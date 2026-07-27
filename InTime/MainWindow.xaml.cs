@@ -48,16 +48,73 @@ namespace InTime
     /// </summary>
     public partial class MainWindow : Window
     {
+        // There is no server to authenticate against, so the login screen is pure
+        // nostalgia. Skip it on startup and go straight in; "Log out" still opens it
+        // if you want to see it.
+        // static readonly, not const: a const would let the compiler drop the login
+        // path entirely and warn about unreachable code.
+        static readonly bool SkipLogin = true;
+
         public MainWindow()
         {
             InitializeComponent();
-            System.Threading.Tasks.Task.Run(() =>
+            Start();
+        }
+
+        async void Start()
+        {
+            if (!SkipLogin)
             {
-                try { var _ = InTime.Services.LocalMusicLibrary.Instance; }
+                // The login screen covers the library scan, so let it warm unawaited
+                // while the user types.
+                var warming = WarmLibraryAsync();
+                SetLoginScreen();
+                return;
+            }
+
+            // Nothing covers the scan now, so show a spinner and wait for it rather
+            // than freezing on the first control that touches the library.
+            ShowLoadingScreen();
+            await WarmLibraryAsync();
+            Tmp_OnWindowClosed(await SignInSilentlyAsync());
+        }
+
+        static async System.Threading.Tasks.Task WarmLibraryAsync()
+        {
+            await System.Threading.Tasks.Task.Run(() =>
+            {
+                try { var _ = LocalMusicLibrary.Instance; }
                 catch (Exception ex) { Console.WriteLine("Music library init failed: " + ex.Message); }
             });
-            SetLoginScreen();
         }
+
+        static async System.Threading.Tasks.Task<Client_User> SignInSilentlyAsync()
+        {
+            // Reuse the stored nickname so skipping the screen does not rename anyone.
+            string nick = UserStateStore.Instance.State.NickName;
+            if (string.IsNullOrWhiteSpace(nick)) nick = "admin";
+
+            Service1Client client = new Service1Client();
+            Client_User user = await client.TryLoginAsync(new Login_User { Login = nick, Password = "admin" });
+            client.Close();
+            return user;
+        }
+
+        void ShowLoadingScreen()
+        {
+            ProgressBar spinner = new ProgressBar
+            {
+                Style = FindResource("MaterialDesignCircularProgressBar") as Style,
+                IsIndeterminate = true,
+                Foreground = Brushes.White,
+                Width = 60,
+                Height = 60,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            Control_Bord.Child = spinner;
+        }
+
         void SetLoginScreen()
         {
             this.Visibility = Visibility.Hidden;

@@ -184,6 +184,7 @@
     <Compile Include="Services\ArtistMetadata.cs" />
     <Compile Include="Services\DataContracts.cs" />
     <Compile Include="Services\DemoCatalog.cs" />
+    <Compile Include="Services\DemoTrackTitles.cs" />
     <Compile Include="Services\LocalMusicLibrary.cs" />
     <Compile Include="Services\PlaceholderArt.cs" />
     <Compile Include="Services\Service1Client.cs" />

@@ -90,19 +90,26 @@ artist called `ram` (Rammstein). Rename the folders to fix those; nothing in the
 ## Demo content
 
 [Services/DemoCatalog.cs](InTime/Services/DemoCatalog.cs) holds **invented** artists, albums and
-track titles (10 artists / 12 albums / 102 tracks) that exist only to make the library look full.
-They are merged into the same dictionaries as the real scan by
+track titles — currently **80 artists / 139 albums / 1345 tracks** across 10 genres — that exist only
+to make the library look full. They are merged into the same dictionaries as the real scan by
 [`LocalMusicLibrary.AddDemoContent`](InTime/Services/LocalMusicLibrary.cs), so search, artist pages,
-the albums grid and the genre playlists pick them up with no special-casing anywhere else.
+the albums grid and the genre playlists pick them up with no special-casing anywhere else. Total
+library is ~1700 songs / 167 albums / 96 artists.
 
 - **Everything in the catalog is fictional.** No real artist is credited with an album or track they
   did not record. Keep it that way when adding entries.
 - **Audio:** a demo track has no file, so `_songPaths` maps its id to a real MP3 chosen by hashing
   the track's own seed. The same fake track therefore always plays the same real song, rather than
-  a different one each press.
+  a different one each press. 1345 demo tracks currently spread over 360 distinct real files.
+- **Track listings:** an album declared with explicit titles keeps them; one declared with just a
+  count gets its listing from [DemoTrackTitles.cs](InTime/Services/DemoTrackTitles.cs), which
+  composes titles from genre-tinted word pools using a seeded xorshift RNG. Deterministic, so saved
+  favourites keep resolving. Duplicate titles within an album are re-rolled.
 - **Cover art** is generated at scan time by [PlaceholderArt.cs](InTime/Services/PlaceholderArt.cs) —
-  a hand-written 24-bit BMP with a colour-per-name gradient. It avoids `RenderTargetBitmap` (needs a
-  Dispatcher, and the scan runs on a background thread) and `System.Drawing` (not referenced).
+  a hand-written PNG encoder (deflate via `DeflateStream`, plus zlib wrapper, CRC32 and Adler32)
+  producing a colour-per-name gradient. It avoids `RenderTargetBitmap` (needs a Dispatcher, and the
+  scan runs on a background thread) and `System.Drawing` (not referenced). PNG rather than raw BMP
+  because 219 covers come to ~2.8 MB compressed versus ~37 MB raw.
 - Demo songs carry `Verification = false`; real ones are `true`. That is the only marker
   distinguishing them.
 - A demo artist is skipped if the real library already has an artist of that name, so demo content
@@ -111,6 +118,17 @@ the albums grid and the genre playlists pick them up with no special-casing anyw
   `UserStateSnapshot` uses an `[OnDeserializing]` callback for the default, because
   `DataContractJsonSerializer` bypasses property initialisers — a plain `= true` would come back as
   `false` for state files written before the field existed.
+
+Genres live in one place now: `LocalMusicLibrary.GenreTitles` maps genre → playlist name and drives
+both the generated playlists and `Service1Client`'s per-genre endpoints. Adding a genre there is
+enough; real artists are assigned via `ArtistGenre`, demo artists carry their own.
+
+### Cost
+
+The scan takes **~3.4 s** (real folder walk + 219 generated PNGs), covered by a spinner at startup.
+Opening the **Albums** page builds 167 `Album_Item_Control`s into a non-virtualizing `WrapPanel`,
+which costs **~0.6 s** on the UI thread — that is WPF `UserControl` instantiation, not image
+decoding, so there is no cheap fix short of converting the panel to a virtualizing `ItemsControl`.
 
 ## Architecture
 
@@ -223,10 +241,20 @@ Expect and match, don't "fix":
 
 ## Known gaps
 
-**Auth is deliberately fake.** Login accepts anything non-empty. Registration, password recovery
-and "send code" return success unconditionally; the recovery UI is wired to no-ops. There is no
-server to authenticate against and no plan to add one — this is by design, not a bug to fix.
-`LoginScreen.admin_Click` is a leftover hidden admin button that logs in as `BogdanLysenkoLox`.
+**Auth is deliberately fake, and skipped.** `MainWindow.SkipLogin` (default `true`) bypasses the
+login screen at startup and signs in silently under the stored nickname. Flip it to `false` to get
+the old flow back; **Log out** still opens the login screen either way, so that code stays reachable.
+
+It has to be `static readonly` rather than `const` — a `const` lets the compiler drop the other
+branch and warn about unreachable code.
+
+Behind it, login accepts anything non-empty, and registration, password recovery and "send code"
+return success unconditionally. There is no server to authenticate against and no plan to add one —
+this is by design, not a bug to fix. `LoginScreen.admin_Click` is a leftover hidden admin button.
+
+Note that skipping login removed the window that used to cover the library scan, so `MainWindow`
+now shows a spinner and awaits the warm-up before building the player page. Anything that touches
+`LocalMusicLibrary.Instance` on the UI thread before that completes will freeze for the whole scan.
 
 **Still missing / known rough edges:**
 - Profile avatar is not persisted; only the nickname reaches `UserStateStore`. (Custom-playlist
