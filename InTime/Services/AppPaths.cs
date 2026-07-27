@@ -26,6 +26,18 @@ namespace InTime.Services
         public static string UserStatePath => Path.Combine(LocalAppDataRoot, "user-state.json");
         public static string AutoLoginPath => Path.Combine(LocalAppDataRoot, "auto.log");
 
+        // Playlist covers live next to the state file rather than inside it, so
+        // user-state.json stays small and readable.
+        public static string PlaylistCoversDir
+        {
+            get
+            {
+                string dir = Path.Combine(LocalAppDataRoot, "playlist-covers");
+                Directory.CreateDirectory(dir);
+                return dir;
+            }
+        }
+
         private static string ResolveMusicRoot()
         {
             DirectoryInfo dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);

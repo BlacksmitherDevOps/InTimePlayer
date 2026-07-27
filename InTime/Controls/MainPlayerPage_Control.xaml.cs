@@ -23,9 +23,13 @@ namespace InTime.Controls
 {
     public partial class MainPlayerPage_Control : UserControl
     {
+        static readonly Color AccentColor = (Color)ColorConverter.ConvertFromString("#FFFF0051");
+        static readonly Color IdleIconColor = (Color)ColorConverter.ConvertFromString("#FF784242");
+
         private AppState state;
         public event LogOut LogOutCall;
         Window mainWindow;
+        readonly Random _shuffleRng = new Random();
         public MainPlayerPage_Control(Window window, Client_User user)
         {
             InitializeComponent();
@@ -187,6 +191,11 @@ namespace InTime.Controls
 
         private void Playlist_OnSongPaused()
         {
+            TogglePlayPause();
+        }
+
+        void TogglePlayPause()
+        {
             if (state.IsPlaying)
             {
                 if (state.player.CanPause) state.player.Pause();
@@ -199,6 +208,20 @@ namespace InTime.Controls
                 state.playTimer.Start();
                 state.IsPlaying = true;
             }
+            UpdatePlayPauseIcon();
+        }
+
+        void StopPlayback()
+        {
+            state.playTimer.Stop();
+            state.player.Stop();
+            state.IsPlaying = false;
+            UpdatePlayPauseIcon();
+        }
+
+        void UpdatePlayPauseIcon()
+        {
+            PlayPauseIcon.Kind = state.IsPlaying ? PackIconKind.Pause : PackIconKind.Play;
         }
 
         private void Playlist_OnSongPlaying(Song_Playlist playlist, int songId, Song song)
@@ -253,6 +276,7 @@ namespace InTime.Controls
             state.player.Volume = SoundSlider.Value;
             state.player.Play();
             state.IsPlaying = true;
+            UpdatePlayPauseIcon();
 
             UserStateStore.Instance.AddRecentlyPlayed(ID);
         }
@@ -308,26 +332,43 @@ namespace InTime.Controls
 
         private void Player_MediaEnded(object sender, EventArgs e)
         {
-            if (state.repeat == RepeatState.NoRepeat)
-            {
-                Next_btn_MouseLeftButtonUp(this, null);
-            }
-            else if (state.currentSong != null)
+            if (state.repeat == RepeatState.RepeatSong && state.currentSong != null)
             {
                 Playlist_OnSongPlaying(state.currentPlaylist, state.currentSong.ID, state.currentSong);
+                return;
             }
+            // NoRepeat stops at the end of the list; RepeatPlaylist wraps around.
+            AdvanceToNext(state.repeat == RepeatState.RepeatPlaylist);
         }
         private void Next_btn_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (!state.player.HasAudio) return;
+            AdvanceToNext(true);
+        }
+
+        // wrap: what to do when the last track finishes. The Next button always wraps,
+        // automatic advance only wraps when the playlist is set to repeat.
+        void AdvanceToNext(bool wrap)
+        {
             if (state.currentPlaylist?.Songs == null || state.currentPlaylist.Songs.Length == 0) return;
 
             state.playTimer.Stop();
             int idx = Array.IndexOf(state.currentPlaylist.Songs, state.currentSong);
-            int nextIdx = (idx < 0 || idx >= state.currentPlaylist.Songs.Length - 1) ? 0 : idx + 1;
+            int nextIdx;
+
+            if (state.shuffle && state.currentPlaylist.Songs.Length > 1)
+            {
+                do { nextIdx = _shuffleRng.Next(state.currentPlaylist.Songs.Length); }
+                while (nextIdx == idx);
+            }
+            else if (idx < 0) nextIdx = 0;
+            else if (idx < state.currentPlaylist.Songs.Length - 1) nextIdx = idx + 1;
+            else if (wrap) nextIdx = 0;
+            else { StopPlayback(); return; }
+
             Song next = state.currentPlaylist.Songs[nextIdx];
             Playlist_OnSongPlaying(state.currentPlaylist, next.ID, next);
-            ChangeIndex(nextIdx == 0 ? "0" : "+");
+            SelectIndexInCurrentTab(nextIdx);
         }
         private void Prev_btn_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
@@ -348,34 +389,20 @@ namespace InTime.Controls
 
             Song prev = state.currentPlaylist.Songs[idx - 1];
             Playlist_OnSongPlaying(state.currentPlaylist, prev.ID, prev);
-            ChangeIndex("-");
+            SelectIndexInCurrentTab(idx - 1);
         }
         #endregion
 
-        private void ChangeIndex(string value)
+        // Keeps the open list highlighting whichever track the player moved to.
+        private void SelectIndexInCurrentTab(int index)
         {
-            if (state.Current_Tab is PlaylistGrid pg
-                && pg.SongList.SelectedIndex >= 0
-                && pg.CurrentPlaylist == state.currentPlaylist)
+            if (state.Current_Tab is PlaylistGrid pg && pg.CurrentPlaylist == state.currentPlaylist)
             {
-                pg.SongList.SelectedIndex = ApplyIndexShift(pg.SongList.SelectedIndex, value);
+                pg.SongList.SelectedIndex = index;
             }
-            else if (state.Current_Tab is NoImageList_Control nl
-                     && nl.SongList.SelectedIndex >= 0
-                     && nl.CurrentPlaylist == state.currentPlaylist)
+            else if (state.Current_Tab is NoImageList_Control nl && nl.CurrentPlaylist == state.currentPlaylist)
             {
-                nl.SongList.SelectedIndex = ApplyIndexShift(nl.SongList.SelectedIndex, value);
-            }
-        }
-
-        private static int ApplyIndexShift(int current, string op)
-        {
-            switch (op)
-            {
-                case "0": return 0;
-                case "+": return current + 1;
-                case "-": return current - 1;
-                default: return current;
+                nl.SongList.SelectedIndex = index;
             }
         }
 
@@ -395,13 +422,21 @@ namespace InTime.Controls
 
         private async void ShowAlbumsControl()
         {
-            
+            LoadingScreen();
+            Service1Client client = new Service1Client();
+            Singer_Album[] albums = await client.GetAllAlbumsAsync();
+            client.Close();
+
+            if (!(tape_panel.Child is ProgressBar))
+                return;
+
+            SearchResult_Albums_Panel albums_Panel = new SearchResult_Albums_Panel();
+            albums_Panel.AddList(albums);
+            albums_Panel.OpenAlbum += Albums_Panel_OpenAlbum;
+
+            tape_panel.Child = albums_Panel;
+            state.Current_Tab = albums_Panel;
         }
-
-        private async void ShowRecentlyPlayedControl()
-        {
-
-        } 
         #region Sound
         private void SoundIcon_OnMouseDown(object sender, MouseButtonEventArgs e)
         {
@@ -466,6 +501,8 @@ namespace InTime.Controls
             if (((RadioButton)sender).Content.ToString() == "Recomendations")
                 ShowRecomendsBord();
             else if (((RadioButton)sender).Content.ToString() == "Albums")
+                ShowAlbumsControl();
+            else if (((RadioButton)sender).Content.ToString() == "Liked Playlists")
                 ShowfavoritePlaylistsBord();
             else if (((RadioButton)sender).Content.ToString() == "Recently Listened")
                 ShowRecentlyPlayedBord();
@@ -492,20 +529,19 @@ namespace InTime.Controls
 
         private void BottomButtonsBorder_MouseLeave(object sender, MouseEventArgs e)
         {
-            if(((Border)sender)!= Repeat_btn)
-            {
-                ((PackIcon)((Border)sender).Child).Foreground.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation((Color)ColorConverter.ConvertFromString("#FF784242"), TimeSpan.FromSeconds(0.1)));
-            }
-            else if (state.repeat != RepeatState.RepeatSong)
-            {
-                ((PackIcon)((Border)sender).Child).Foreground.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation((Color)ColorConverter.ConvertFromString("#FF784242"), TimeSpan.FromSeconds(0.1)));
-            }
+            Border border = (Border)sender;
+            // Repeat and shuffle stay lit while they are switched on.
+            if (border == Repeat_btn && state.repeat != RepeatState.NoRepeat) return;
+            if (border == Shuffle_btn && state.shuffle) return;
 
+            ((PackIcon)border.Child).Foreground.BeginAnimation(SolidColorBrush.ColorProperty,
+                new ColorAnimation(IdleIconColor, TimeSpan.FromSeconds(0.1)));
         }
 
         private void BottomButtonsBorder_MouseEnter(object sender, MouseEventArgs e)
         {
-            ((PackIcon)((Border)sender).Child).Foreground.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation((Color)ColorConverter.ConvertFromString("#FFFF0051"), TimeSpan.FromSeconds(0.1)));
+            ((PackIcon)((Border)sender).Child).Foreground.BeginAnimation(SolidColorBrush.ColorProperty,
+                new ColorAnimation(AccentColor, TimeSpan.FromSeconds(0.1)));
         }
 
         #endregion
@@ -824,11 +860,15 @@ namespace InTime.Controls
             }
             else
             {
-                state.playlists[state.playlists.IndexOf(PlaylistBox.SelectedItem as Song_Playlist)]=AddPlaylistItem.Playlist;
-                if (AddPlaylistItem._IsImageEdited)
+                Song_Playlist edited = PlaylistBox.SelectedItem as Song_Playlist;
+                int idx = edited != null ? state.playlists.IndexOf(edited) : -1;
+                if (idx >= 0) state.playlists[idx] = AddPlaylistItem.Playlist;
+
+                // Only refresh the open tab if it is actually a playlist page.
+                if (state.Current_Tab is PlaylistGrid grid)
                 {
-                    (state.Current_Tab as PlaylistGrid).ImageSource = AddPlaylistItem.Playlist.Image;
-                    (state.Current_Tab as PlaylistGrid).playlistName_tb.Text = AddPlaylistItem.Playlist.Title;
+                    grid.ImageSource = AddPlaylistItem.Playlist.Image;
+                    grid.playlistName_tb.Text = AddPlaylistItem.Playlist.Title;
                 }
                 AddPlaylistItem.IsEdited = false;
             }
@@ -945,56 +985,60 @@ namespace InTime.Controls
 
         #endregion
 
-        private async void Play_btn_MouseDown(object sender, MouseButtonEventArgs e)
+        private void Play_btn_MouseDown(object sender, MouseButtonEventArgs e)
         {
-                    if (state.Current_Tab != null)
-                    {
-                        if (state.Current_Tab is PlaylistGrid)
-                        {
-                             if((state.Current_Tab as PlaylistGrid).SongList.SelectedIndex>=0)
-                             {
-                                 if (((state.Current_Tab as PlaylistGrid).CurrentPlaylist) == state.currentPlaylist)
-                                 {
-                                     Song new_song = ((state.Current_Tab as PlaylistGrid).SongList.SelectedItem as Song);
-                                     Playlist_OnSongPlaying(state.currentPlaylist, new_song.ID, new_song);
-                                 }
-                                else
-                                 {
+            // Something is already loaded - the button is a plain play/pause toggle.
+            if (state.currentSong != null && state.player.HasAudio)
+            {
+                TogglePlayPause();
+                return;
+            }
+            // Nothing loaded yet - start from whatever the open tab is showing.
+            StartFromCurrentTab();
+        }
 
-                                     Song new_song = ((state.Current_Tab as PlaylistGrid).SongList.SelectedItem as Song);
-                                     Song_Playlist new_playlist = (state.Current_Tab as PlaylistGrid).CurrentPlaylist;
-                                    Playlist_OnSongPlaying(new_playlist, new_song.ID, new_song);
-                                }
-                             }
-                        }
-                        else if (state.Current_Tab is NoImageList_Control)
-                        {
-                            Console.WriteLine("No image list");
-                            if ((state.Current_Tab as NoImageList_Control).SongList.SelectedIndex >= 0)
-                            {
-                                Console.WriteLine(((state.Current_Tab as NoImageList_Control).SongList.SelectedItem as Song)
-                                    .Title);
-                            }
-                        }
-                        else if (state.Current_Tab is SingerPage_Control)
-                        {
-                            Console.WriteLine("Singer page");
-                            foreach (var child in (state.Current_Tab as SingerPage_Control).albums_panel.Children)
-                            {
-                                if (child is AlbumGrid)
-                                {
-                                    
-                                    if ((child as AlbumGrid).songs_lb.SelectedIndex >= 0)
-                                    {
-                                        Console.WriteLine(((child as AlbumGrid).songs_lb.SelectedItem as Song).Title);
-                                    }
-                                }
-                            }
-                        }
-                
-                    }
-            
-            //PlaySongByID(21);
+        void StartFromCurrentTab()
+        {
+            Song_Playlist playlist = null;
+            Song song = null;
+
+            if (state.Current_Tab is PlaylistGrid pg)
+            {
+                playlist = pg.CurrentPlaylist;
+                song = pg.SongList.SelectedItem as Song ?? FirstSong(playlist);
+            }
+            else if (state.Current_Tab is NoImageList_Control nl)
+            {
+                playlist = nl.CurrentPlaylist;
+                song = nl.SongList.SelectedItem as Song ?? FirstSong(playlist);
+            }
+            else if (state.Current_Tab is SingerPage_Control sp)
+            {
+                // Albums are separate list boxes, so play whichever one has a selection.
+                foreach (object child in sp.albums_panel.Children)
+                {
+                    AlbumGrid grid = child as AlbumGrid;
+                    Song picked = grid?.songs_lb.SelectedItem as Song;
+                    if (picked == null) continue;
+
+                    playlist = new Song_Playlist
+                    {
+                        Songs = grid.songs_lb.Items.OfType<Song>().ToArray(),
+                        Title = picked.Album?.Title ?? ""
+                    };
+                    song = picked;
+                    break;
+                }
+            }
+
+            if (playlist == null || song == null) return;
+            Playlist_OnSongPlaying(playlist, song.ID, song);
+            SelectIndexInCurrentTab(Array.IndexOf(playlist.Songs ?? Array.Empty<Song>(), song));
+        }
+
+        static Song FirstSong(Song_Playlist playlist)
+        {
+            return playlist?.Songs != null && playlist.Songs.Length > 0 ? playlist.Songs[0] : null;
         }
 
 
@@ -1103,17 +1147,24 @@ namespace InTime.Controls
         #endregion
 
 
+        // Cycles off -> repeat playlist -> repeat one -> off.
         private void Repeat_btnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (state.repeat == RepeatState.NoRepeat)
-            {
-                state.repeat = RepeatState.RepeatSong;
-                RepeatIcon.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FFFF0051"));
-            }
-            else if (state.repeat == RepeatState.RepeatSong)
-            {
-                state.repeat = RepeatState.NoRepeat;
-            }
+            if (state.repeat == RepeatState.NoRepeat) state.repeat = RepeatState.RepeatPlaylist;
+            else if (state.repeat == RepeatState.RepeatPlaylist) state.repeat = RepeatState.RepeatSong;
+            else state.repeat = RepeatState.NoRepeat;
+
+            RepeatIcon.Kind = state.repeat == RepeatState.RepeatSong
+                ? PackIconKind.RepeatOnce
+                : PackIconKind.RepeatVariant;
+            RepeatIcon.Foreground = new SolidColorBrush(
+                state.repeat == RepeatState.NoRepeat ? IdleIconColor : AccentColor);
+        }
+
+        private void Shuffle_btnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            state.shuffle = !state.shuffle;
+            ShuffleIcon.Foreground = new SolidColorBrush(state.shuffle ? AccentColor : IdleIconColor);
         }
 
         private void LogOut_Click(object sender, RoutedEventArgs e)

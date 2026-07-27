@@ -52,19 +52,26 @@ namespace InTime.Controls
             else ImageSource = CurrentPlaylist.Image;
 
             PlaylistName = CurrentPlaylist.Title;
-            SongsCount = songs.Length;
-            SongList.ItemsSource = songs;
             playlistName_tb.Text = CurrentPlaylist.Title;
-            playlistDur_tb.Text = GetDuration(songs).ToString(@"hh\:mm\:ss");
-            playlistCnt_tb.Text = songs.Length.ToString();
+            RefreshSongs();
 
             Song_Playlist[] userPlaylists = CurrentUser?.Playlists ?? Array.Empty<Song_Playlist>();
             Song_Playlist[] userFavPlaylists = CurrentUser?.FavoritePlaylists ?? Array.Empty<Song_Playlist>();
             fav_btn.Visibility = userPlaylists.Any(c => c.ID == CurrentPlaylist.ID) ? Visibility.Hidden : Visibility.Visible;
             fav_btn.Content = userFavPlaylists.Any(c => c.ID == CurrentPlaylist.ID) ? "Remove from favorites" : "Add to favorites";
 
-            Song_Playlist[] allUserPlaylists = User?.Playlists ?? Array.Empty<Song_Playlist>();
-            if (!allUserPlaylists.Contains(CurrentPlaylist) && SongMenu.Items.Count > 0) SongMenu.Items.RemoveAt(0);
+            // Only user-made playlists can have tracks taken out of them; genre and
+            // system playlists are regenerated from the library on every scan.
+            RemoveFromPlaylistItem.Visibility = CurrentPlaylist.Custom ? Visibility.Visible : Visibility.Collapsed;
+        }
+        void RefreshSongs()
+        {
+            Song[] songs = CurrentPlaylist?.Songs ?? Array.Empty<Song>();
+            SongsCount = songs.Length;
+            SongList.ItemsSource = null;
+            SongList.ItemsSource = songs;
+            playlistDur_tb.Text = GetDuration(songs).ToString(@"hh\:mm\:ss");
+            playlistCnt_tb.Text = songs.Length.ToString();
         }
         static TimeSpan GetDuration(Song[] songs)
         {
@@ -335,9 +342,28 @@ namespace InTime.Controls
             
         }
 
-        private void RemoveSongClick(object sender, RoutedEventArgs e)
+        private async void RemoveSongClick(object sender, RoutedEventArgs e)
         {
-            
+            try
+            {
+                Song song = SongList.SelectedItem as Song;
+                if (song == null || CurrentPlaylist == null) return;
+
+                Service1Client client = new Service1Client();
+                bool removed = await client.RemoveSongFromPlaylistAsync(song.ID, CurrentPlaylist.ID);
+                client.Close();
+                if (!removed) return;
+
+                CurrentPlaylist.Songs = (CurrentPlaylist.Songs ?? Array.Empty<Song>())
+                    .Where(s => s.ID != song.ID)
+                    .ToArray();
+                RefreshSongs();
+                UserPlaylistChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
         }
 
         private async void AddSongToFavorites(object sender, RoutedEventArgs e)

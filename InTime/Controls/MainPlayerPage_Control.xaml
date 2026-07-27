@@ -519,6 +519,7 @@
                                 <RadioButton Style="{StaticResource {x:Type ToggleButton}}" Content="Recomendations" GroupName="System" Checked="ToggleButton_OnChecked"/>
                                 <RadioButton Style="{StaticResource {x:Type ToggleButton}}" Content="Recently Listened" GroupName="System" Checked="ToggleButton_OnChecked"/>
                                 <RadioButton Style="{StaticResource {x:Type ToggleButton}}" Content="Albums" GroupName="System" Checked="ToggleButton_OnChecked"/>
+                                <RadioButton Style="{StaticResource {x:Type ToggleButton}}" Content="Liked Playlists" GroupName="System" Checked="ToggleButton_OnChecked"/>
                             </StackPanel>
                         </Grid>
                         <!--Add button-->
@@ -713,7 +714,7 @@
                             </Border>
                             <!--Play button-->
                             <Border x:Name="Play_btn" MouseDown="Play_btn_MouseDown" Grid.Column="2" Style="{StaticResource BottomButtonsBorder_Style}">
-                                <materialDesign:PackIcon Kind="Play" Foreground="#FF784242" Width="30" Height="30"
+                                <materialDesign:PackIcon Kind="Play" Foreground="#FF784242" Width="30" Height="30" Name="PlayPauseIcon"
                                                          VerticalAlignment="Center" HorizontalAlignment="Center" materialDesign:ShadowAssist.ShadowDepth="Depth2"/>
                             </Border>
 
@@ -723,8 +724,8 @@
                                                          VerticalAlignment="Center" HorizontalAlignment="Center"/>
                             </Border>
                             <!--Shuffle button-->
-                            <Border x:Name="Shuffle_btn" Grid.Column="4" Style="{StaticResource BottomButtonsBorder_Style}">
-                                <materialDesign:PackIcon Kind="ShuffleVariant" Foreground="#FF784242" Width="25" Height="25"
+                            <Border x:Name="Shuffle_btn" Grid.Column="4" Style="{StaticResource BottomButtonsBorder_Style}" MouseLeftButtonDown="Shuffle_btnMouseLeftButtonDown">
+                                <materialDesign:PackIcon Kind="ShuffleVariant" Foreground="#FF784242" Width="25" Height="25" Name="ShuffleIcon"
                                                          VerticalAlignment="Center" HorizontalAlignment="Center"/>
                             </Border>
                         </Grid>

@@ -24,6 +24,7 @@ namespace InTime
         public Song currentSong;
         public bool dragStarted;
         public RepeatState repeat;
+        public bool shuffle;
 
         public event PropertyChangedEventHandler PropertyChanged;
 

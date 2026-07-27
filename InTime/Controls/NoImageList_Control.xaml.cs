@@ -36,13 +36,12 @@ namespace InTime.Controls
         }
         public void Init()
         {
-            if(CurrentPlaylist!=null)
+            if (CurrentPlaylist == null) return;
             SongList.ItemsSource = CurrentPlaylist.Songs;
             List_name.Text = CurrentPlaylist.Title;
-            if (CurrentPlaylist.Title != "Favorite tracks")
-            {
-                SongMenu.Items.RemoveAt(0);
-            }
+            RemoveFromFavoritesItem.Visibility = CurrentPlaylist.ID == Service1Client.FavoritesPlaylistId
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
         public Client_User CurrentUser1
         {
@@ -51,14 +50,14 @@ namespace InTime.Controls
         }
 
         public static readonly DependencyProperty CurrentUser1Property =
-            DependencyProperty.Register("CurrentUser1", typeof(Client_User), typeof(PlaylistGrid));
+            DependencyProperty.Register("CurrentUser1", typeof(Client_User), typeof(NoImageList_Control));
         public Song_Playlist CurrentPlaylist
         {
             get { return (Song_Playlist)GetValue(CurrentPlaylistProperty); }
             set { SetValue(CurrentPlaylistProperty, value); }
         }
         public static readonly DependencyProperty CurrentPlaylistProperty =
-            DependencyProperty.Register("CurrentPlaylist", typeof(Song_Playlist), typeof(PlaylistGrid));
+            DependencyProperty.Register("CurrentPlaylist", typeof(Song_Playlist), typeof(NoImageList_Control));
 
 
 
@@ -242,9 +241,28 @@ namespace InTime.Controls
             }
         }
 
-        private void RemoveSongFromFavorites(object sender, RoutedEventArgs e)
+        private async void RemoveSongFromFavorites(object sender, RoutedEventArgs e)
         {
-            
+            try
+            {
+                Song song = SongList.SelectedItem as Song;
+                if (song == null || CurrentUser1 == null) return;
+
+                Service1Client client = new Service1Client();
+                await client.RemoveFromTrackFavoriteAsync(CurrentUser1.ID, song.ID);
+                client.Close();
+
+                CurrentPlaylist.Songs = (CurrentPlaylist.Songs ?? Array.Empty<Song>())
+                    .Where(s => s.ID != song.ID)
+                    .ToArray();
+                SongList.ItemsSource = null;
+                SongList.ItemsSource = CurrentPlaylist.Songs;
+                UserPlaylistChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
         }
         Border playBord;
         private void PlayBord_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

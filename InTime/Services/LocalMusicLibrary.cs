@@ -84,6 +84,14 @@ namespace InTime.Services
                                 ?? Array.Empty<Singer_Album>();
             }
 
+            // A folder holding only cover images yields an artist with nothing to play.
+            foreach (int emptyId in _singersById.Where(kv => kv.Value.Albums.Length == 0)
+                                                .Select(kv => kv.Key)
+                                                .ToList())
+            {
+                _singersById.Remove(emptyId);
+            }
+
             BuildSystemPlaylists();
         }
 
@@ -94,11 +102,10 @@ namespace InTime.Services
             string albumName = null;
 
             Match m = ArtistAlbumSplit.Match(folderName);
-            if (m.Success && !Directory.EnumerateDirectories(dir).Any())
+            if (m.Success)
             {
                 artistName = folderName.Substring(0, m.Index).Trim();
-                albumName = folderName.Substring(m.Index + m.Length).Trim();
-                albumName = StripYearPrefix(albumName);
+                albumName = StripYearPrefix(folderName.Substring(m.Index + m.Length).Trim());
             }
             else
             {
@@ -109,25 +116,40 @@ namespace InTime.Services
 
             Song_Singer singer = GetOrCreateSinger(artistName, dir);
 
-            if (albumName != null)
+            // Loose tracks in an "Artist - Album" folder are that album; in a plain
+            // artist folder they are singles. Either way subfolders are albums.
+            List<string> directTracks = EnumerateAudio(dir).ToList();
+            if (directTracks.Count > 0)
             {
-                IngestAlbum(singer, albumName, dir, dir);
+                IngestAlbum(singer, albumName ?? "Singles", dir, dir, directTracks);
             }
-            else
+            foreach (string subDir in Directory.EnumerateDirectories(dir))
             {
-                List<string> directMp3s = EnumerateAudio(dir).ToList();
-                if (directMp3s.Count > 0)
-                {
-                    IngestAlbum(singer, "Singles", dir, dir, directMp3s);
-                }
-                foreach (string subDir in Directory.EnumerateDirectories(dir))
-                {
-                    string subName = StripYearPrefix(new DirectoryInfo(subDir).Name);
-                    Match s = ArtistAlbumSplit.Match(subName);
-                    if (s.Success) subName = subName.Substring(s.Index + s.Length).Trim();
-                    IngestAlbum(singer, subName, subDir, dir);
-                }
+                IngestAlbumTree(singer, subDir, dir);
             }
+        }
+
+        // Albums are not always exactly one level down - "Artist/Album/Album (2013)/*.mp3"
+        // happens too - so keep descending until tracks turn up.
+        private void IngestAlbumTree(Song_Singer singer, string dir, string artistFolder)
+        {
+            List<string> tracks = EnumerateAudio(dir).ToList();
+            if (tracks.Count > 0)
+            {
+                IngestAlbum(singer, AlbumTitleFromFolder(dir), dir, artistFolder, tracks);
+            }
+            foreach (string subDir in Directory.EnumerateDirectories(dir))
+            {
+                IngestAlbumTree(singer, subDir, artistFolder);
+            }
+        }
+
+        private static string AlbumTitleFromFolder(string dir)
+        {
+            string name = StripYearPrefix(new DirectoryInfo(dir).Name);
+            Match m = ArtistAlbumSplit.Match(name);
+            if (m.Success) name = name.Substring(m.Index + m.Length).Trim();
+            return name;
         }
 
         private Song_Singer GetOrCreateSinger(string name, string artistFolder)
@@ -409,7 +431,9 @@ namespace InTime.Services
 
         private static string StripYearPrefix(string name)
         {
-            return YearPrefix.Replace(name ?? "", "").Trim();
+            string stripped = YearPrefix.Replace(name ?? "", "").Trim();
+            // A folder called "1989" is an album named 1989, not a bare year prefix.
+            return stripped.Length > 0 ? stripped : (name ?? "").Trim();
         }
 
         private byte[] LoadDefaultCover()

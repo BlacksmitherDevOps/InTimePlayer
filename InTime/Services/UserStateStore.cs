@@ -132,6 +132,7 @@ namespace InTime.Services
             {
                 int removed = State.CustomPlaylists.RemoveAll(p => p.Id == id);
                 if (removed > 0) Save();
+                if (removed > 0) DeleteCustomPlaylistCover(id);
                 return removed > 0;
             }
         }
@@ -147,6 +148,52 @@ namespace InTime.Services
                 Save();
                 return true;
             }
+        }
+
+        public bool RemoveSongFromCustomPlaylist(int playlistId, int songId)
+        {
+            lock (_lock)
+            {
+                CustomPlaylistSnapshot playlist = State.CustomPlaylists.Find(p => p.Id == playlistId);
+                if (playlist == null) return false;
+                if (!playlist.SongIds.Remove(songId)) return false;
+                Save();
+                return true;
+            }
+        }
+
+        // --- Custom playlist covers (stored as files, not in the state JSON) ---
+
+        public void SaveCustomPlaylistCover(int playlistId, byte[] image)
+        {
+            if (image == null || image.Length == 0) return;
+            try { File.WriteAllBytes(CoverPath(playlistId), image); }
+            catch (Exception ex) { Console.WriteLine("Failed to save playlist cover: " + ex.Message); }
+        }
+
+        public byte[] LoadCustomPlaylistCover(int playlistId)
+        {
+            try
+            {
+                string path = CoverPath(playlistId);
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            catch { return null; }
+        }
+
+        private static void DeleteCustomPlaylistCover(int playlistId)
+        {
+            try
+            {
+                string path = CoverPath(playlistId);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { /* best-effort */ }
+        }
+
+        private static string CoverPath(int playlistId)
+        {
+            return Path.Combine(AppPaths.PlaylistCoversDir, playlistId + ".img");
         }
 
         public void AddRecentlyPlayed(int songId)

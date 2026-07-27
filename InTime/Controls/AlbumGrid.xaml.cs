@@ -178,14 +178,30 @@ namespace InTime.Controls
            
         }
 
+        Song playingSong;
         private void PlayAlbumSong(object sender, MouseButtonEventArgs e)
         {
             Song selected = songs_lb.SelectedItem as Song;
             if (selected == null) return;
 
+            PackIcon icon = (sender as Border)?.Child as PackIcon;
+
+            // Clicking the track that is already loaded toggles pause instead of restarting it.
+            if (playingSong == selected)
+            {
+                OnSongPaused?.Invoke();
+                if (icon != null)
+                    icon.Kind = icon.Kind == PackIconKind.PauseCircleOutline
+                        ? PackIconKind.PlayCircleOutline
+                        : PackIconKind.PauseCircleOutline;
+                return;
+            }
+
+            playingSong = selected;
             Song[] arr = songs_lb.Items.OfType<Song>().ToArray();
             string title = selected.Album?.Title ?? albumName_tb.Text ?? "";
             OnSongPlaying?.Invoke(new Song_Playlist { Songs = arr, Title = title }, selected.ID, selected);
+            if (icon != null) icon.Kind = PackIconKind.PauseCircleOutline;
         }
     }
 }

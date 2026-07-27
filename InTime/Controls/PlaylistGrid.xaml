@@ -230,7 +230,7 @@
                  ContextMenuOpening="OnContextMenuOpening" PreviewMouseWheel="ListBoxItem_PreviewMouseWheel">
             <ListBox.ContextMenu>
                 <ContextMenu Name="SongMenu" Background="#8d0d26">
-                    <MenuItem Background="#8d0d26" Header="Remove from this playlist" Click="RemoveSongClick" />
+                    <MenuItem Background="#8d0d26" Name="RemoveFromPlaylistItem" Header="Remove from this playlist" Click="RemoveSongClick" />
                     <MenuItem Background="#8d0d26" Header="Add to favorites" Click="AddSongToFavorites"/>
                    
                     <MenuItem Background="#8d0d26" Name="Playlists" Header="Add to playlist">

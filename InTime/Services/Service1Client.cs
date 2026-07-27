@@ -10,8 +10,8 @@ namespace InTime.ServiceReference1
     public class Service1Client
     {
         private const int MockUserId = 1;
-        private const int FavoritesPlaylistId = -1;
-        private const int RecentlyPlayedPlaylistId = -2;
+        public const int FavoritesPlaylistId = -1;
+        public const int RecentlyPlayedPlaylistId = -2;
 
         private static LocalMusicLibrary Library => LocalMusicLibrary.Instance;
         private static UserStateStore Store => UserStateStore.Instance;
@@ -66,8 +66,12 @@ namespace InTime.ServiceReference1
         public Task<Song_Playlist> Search_GetAllSongsAsync(string search_str)
         {
             string q = search_str ?? "";
+            // Match the artist and album too - searching "Avicii" should find his tracks,
+            // not just tracks with "Avicii" in the title.
             Song[] songs = Library.Songs.Values
-                .Where(s => s.Title.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Where(s => Matches(s.Title, q)
+                            || Matches(s.Album?.Title, q)
+                            || (s.Singers ?? Array.Empty<Song_Singer>()).Any(a => Matches(a.Name, q)))
                 .OrderBy(s => s.Title, StringComparer.OrdinalIgnoreCase)
                 .Take(50)
                 .ToArray();
@@ -99,10 +103,18 @@ namespace InTime.ServiceReference1
         {
             string q = search_str ?? "";
             Singer_Album[] albums = Library.Albums.Values
-                .Where(a => a.Title.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0
-                            || (a.Singer?.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Where(a => Matches(a.Title, q) || Matches(a.Singer?.Name, q))
                 .OrderBy(a => a.Title, StringComparer.OrdinalIgnoreCase)
                 .Take(50)
+                .ToArray();
+            return Task.FromResult(albums);
+        }
+
+        public Task<Singer_Album[]> GetAllAlbumsAsync()
+        {
+            Singer_Album[] albums = Library.Albums.Values
+                .OrderBy(a => a.Singer?.Name ?? "", StringComparer.OrdinalIgnoreCase)
+                .ThenBy(a => a.Title, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             return Task.FromResult(albums);
         }
@@ -205,6 +217,7 @@ namespace InTime.ServiceReference1
         {
             string title = new_Playlist?.Title ?? "Untitled";
             CustomPlaylistSnapshot snapshot = Store.CreateCustomPlaylist(title);
+            Store.SaveCustomPlaylistCover(snapshot.Id, new_Playlist?.Image);
             Song_Playlist created = HydrateUserPlaylist(snapshot);
             return Task.FromResult(created);
         }
@@ -213,12 +226,25 @@ namespace InTime.ServiceReference1
         {
             if (new_Playlist == null) return Task.FromResult<Song_Playlist>(null);
             CustomPlaylistSnapshot snapshot = Store.UpdateCustomPlaylist(new_Playlist.ID, new_Playlist.Title);
-            return Task.FromResult(snapshot != null ? HydrateUserPlaylist(snapshot) : null);
+            if (snapshot == null) return Task.FromResult<Song_Playlist>(null);
+            Store.SaveCustomPlaylistCover(snapshot.Id, new_Playlist.Image);
+            return Task.FromResult(HydrateUserPlaylist(snapshot));
         }
 
         public Task<bool> AddSongToPlaylistAsync(int songID, int playlistID)
         {
             return Task.FromResult(Store.AddSongToCustomPlaylist(playlistID, songID));
+        }
+
+        public Task<bool> RemoveSongFromPlaylistAsync(int songID, int playlistID)
+        {
+            if (playlistID == FavoritesPlaylistId)
+            {
+                Store.RemoveFavoriteSong(songID);
+                return Task.FromResult(true);
+            }
+            // Genre and system playlists are generated from the library and are not editable.
+            return Task.FromResult(Store.RemoveSongFromCustomPlaylist(playlistID, songID));
         }
 
         public Task<bool> DeletePlaylistAsync(int ID)
@@ -299,6 +325,11 @@ namespace InTime.ServiceReference1
 
         // --- Helpers ---
 
+        private static bool Matches(string value, string query)
+        {
+            return (value ?? "").IndexOf(query ?? "", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private static Client_User SystemUser() => new Client_User { ID = 0, NickName = "InTime" };
 
         private static Client_User BuildMockUser()
@@ -360,7 +391,9 @@ namespace InTime.ServiceReference1
                 ID = snapshot.Id,
                 Title = snapshot.Title,
                 Songs = songs,
-                Image = songs.FirstOrDefault()?.Album?.Image ?? Library.DefaultCover,
+                Image = Store.LoadCustomPlaylistCover(snapshot.Id)
+                        ?? songs.FirstOrDefault()?.Album?.Image
+                        ?? Library.DefaultCover,
                 Creator = SystemUser(),
                 CreationDate = snapshot.CreationDate,
                 Custom = true,

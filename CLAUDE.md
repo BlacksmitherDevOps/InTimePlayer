@@ -58,25 +58,34 @@ Auto-login is written to `%LOCALAPPDATA%\InTime\auto.log`; delete that file to g
 
 ## Music library
 
-Music lives in [InTime/Music/](InTime/Music/) — **~3.2 GB, 369 MP3s, untracked and NOT in
-.gitignore.** Never `git add` it. Adding `InTime/Music/` to `.gitignore` is a pending chore.
+Music lives in [InTime/Music/](InTime/Music/) — ~3.2 GB, 369 MP3s, gitignored. Never `git add` it.
 
 Layout is scanned by convention ([LocalMusicLibrary.ProcessTopLevelDirectory](InTime/Services/LocalMusicLibrary.cs#L90)):
 
 ```
 Music/
-  <Artist> - <Album>/          → one artist, one album (flat folder, no subdirs)
+  <Artist> - <Album>/          → artist + album; loose tracks are that album
       *.mp3, cover.jpg
+      <Album>/                 → nested album folders also work
+          *.mp3
   <Artist>/                    → artist folder
       *.mp3                    → become an album called "Singles"
       <YYYY - >?<Album>/       → year prefix and "Artist - " prefix are stripped
           *.mp3, cover.jpg
 ```
 
+- The scan **recurses** until it finds tracks, so `Artist/Album/Album (2013)/*.mp3` is picked up.
+- Everything before the first ` - ` is the artist, so `Taylor Swift`, `Taylor Swift - 1989` and
+  `Taylor Swift - Lover` all merge into one artist with three albums.
 - Cover art: first decodable `.jpg/.jpeg/.png` in the folder, ranked by filename similarity to the
   album/artist name. Falls back to artist image → `Assets/song.jpg`.
 - Track titles: leading track numbers (`01. `, `3-`) and a leading `<Artist> - ` are stripped.
 - Only `.mp3` is recognized.
+- Artists whose folder contains no playable tracks (only cover images) are dropped from the library.
+
+Album and track names come straight from folder/file names, so sloppily named folders show up
+verbatim in the UI — the current library has albums called `asd`, `1`, `2`, `gk`, `zv`, and an
+artist called `ram` (Rammstein). Rename the folders to fix those; nothing in the code needs to change.
 
 ## Architecture
 
@@ -187,57 +196,27 @@ Expect and match, don't "fix":
 - Visual-tree spelunking helpers (`FindParent<T>`, `FindVisualChild<T>`, `GetPlayBorder`) are
   copy-pasted into five controls. Fine.
 
-## Known gaps (offline revival, incomplete)
+## Known gaps
 
-Playback of a selected song from a playlist/album works. These do not:
+**Auth is deliberately fake.** Login accepts anything non-empty. Registration, password recovery
+and "send code" return success unconditionally; the recovery UI is wired to no-ops. There is no
+server to authenticate against and no plan to add one — this is by design, not a bug to fix.
+`LoginScreen.admin_Click` is a leftover hidden admin button that logs in as `BogdanLysenkoLox`.
 
-**Player controls**
-- The bottom **play/pause button** ([`Play_btn_MouseDown`](InTime/Controls/MainPlayerPage_Control.xaml.cs#L948))
-  only restarts the selected `PlaylistGrid` track; for `NoImageList_Control` and `SingerPage_Control`
-  it just `Console.WriteLine`s. There is no working global play/pause.
-- **Repeat** toggles only `NoRepeat ↔ RepeatSong`; `RepeatState.RepeatPlaylist` is defined but
-  unreachable, and the icon colour is never reset when switching off.
-- No shuffle. No queue UI (`QueueUpdate` delegate is declared but unused).
+**Still missing / known rough edges:**
+- Profile avatar is not persisted; only the nickname reaches `UserStateStore`. (Custom-playlist
+  covers *are* persisted, to `%LOCALAPPDATA%\InTime\playlist-covers\`.)
 - Total playlist duration shows `00:00:00` if a playlist is opened before the background duration
   prefetch reaches those files.
-
-**Navigation**
-- Left-panel **"Albums"** button actually calls `ShowfavoritePlaylistsBord()` — mislabeled.
-- `ShowAlbumsControl()` and `ShowRecentlyPlayedControl()` are empty stubs.
-- `AlbumGrid` play builds a throwaway `Song_Playlist`, so next/prev inside an album works but the
-  album isn't the "current playlist" in any persistent sense.
-
-**Editing**
-- Cannot remove a song from a playlist or from favorites — `RemoveSongClick`
-  ([PlaylistGrid](InTime/Controls/PlaylistGrid.xaml.cs#L338)) and `RemoveSongFromFavorites`
-  ([NoImageList_Control](InTime/Controls/NoImageList_Control.xaml.cs#L245)) are empty.
-- Custom-playlist cover images picked in `AddPlaylist` are **not persisted** —
-  `CustomPlaylistSnapshot` has no image field, so the cover is re-derived from the first track.
-- Profile avatar is likewise not persisted; only the nickname reaches `UserStateStore`.
-- `AddPlaylistItemOnChangesAccepted` casts `state.Current_Tab as PlaylistGrid` without a null check
-  → NRE if a playlist is edited while a different tab is open.
-
-**Auth (intentionally fake, but visibly so)**
-- Login accepts anything non-empty. Registration, password recovery and "send code" all return
-  success unconditionally; the recovery UI is fully wired to no-ops.
-- `LoginScreen.admin_Click` is a leftover hidden admin button that logs in as `BogdanLysenkoLox`.
-
-**Search**
-- `Search_GetAllSongsAsync` matches on song **title only** — searching an artist name returns no
-  songs (artists and albums do match separately).
+- No queue UI — the `QueueUpdate` delegate is declared but never used.
+- `AlbumGrid` play builds a throwaway `Song_Playlist`, so next/prev works inside an album but the
+  album never becomes the persisted "current playlist".
 - `GetSpecialForYouAsync` is implemented but its call site in `Recommendations_Control.Init` is
   commented out.
-
-**Latent bugs**
-- `NoImageList_Control`'s `CurrentUser1Property` and `CurrentPlaylistProperty` are registered with
-  `ownerType: typeof(PlaylistGrid)` ([lines 54, 61](InTime/Controls/NoImageList_Control.xaml.cs#L54)).
-  Works by accident; will bite anyone adding XAML bindings there.
+- Genre assignment is a hard-coded artist→genre table; new artists default to `"Other"` and are
+  invisible to the three genre playlists.
 
 ## Repo state
 
-**The entire offline revival is currently uncommitted.** `git status` shows the deleted
-`Connected Services/ServiceReference1/`, deleted `tempSong.cs`/`tempPlaylist.cs`, modified controls,
-and untracked `InTime/Services/` + `InTime/Music/`. Committing this (minus `Music/`) is the first
-housekeeping task.
-
-Stray files that can be deleted: `d:test.txt`, `stdout.log`, `stderr.log` in the repo root.
+Work happens on branch `offline-revival`, which carries the whole revival on top of `master`.
+Merge it into `master` with a fast-forward when you're happy with it.
