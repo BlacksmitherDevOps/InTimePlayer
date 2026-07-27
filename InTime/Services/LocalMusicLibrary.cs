@@ -92,6 +92,10 @@ namespace InTime.Services
                 _singersById.Remove(emptyId);
             }
 
+            // After the real scan, so demo tracks have real audio to borrow, and
+            // before the genre playlists so they can include it.
+            if (UserStateStore.Instance.State.ShowDemoContent) AddDemoContent();
+
             BuildSystemPlaylists();
         }
 
@@ -150,6 +154,82 @@ namespace InTime.Services
             Match m = ArtistAlbumSplit.Match(name);
             if (m.Success) name = name.Substring(m.Index + m.Length).Trim();
             return name;
+        }
+
+        // Builds the invented artists in DemoCatalog. They get generated cover art and
+        // each track borrows a real MP3 from the scan above, so the app looks and sounds
+        // full even though none of these files exist.
+        private void AddDemoContent()
+        {
+            List<string> realTracks = _songPaths.Values.ToList();
+            if (realTracks.Count == 0) return;
+            realTracks.Sort(StringComparer.OrdinalIgnoreCase);
+
+            foreach (DemoCatalog.DemoArtist demoArtist in DemoCatalog.Artists)
+            {
+                // Never shadow something the user actually owns.
+                if (_singersById.Values.Any(s => string.Equals(s.Name, demoArtist.Name, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                int singerId = StableId("demo:singer:" + demoArtist.Name.ToLowerInvariant(), _singersById.ContainsKey);
+                Song_Singer singer = new Song_Singer
+                {
+                    ID = singerId,
+                    Name = demoArtist.Name,
+                    Description = demoArtist.Bio,
+                    Image = PlaceholderArt.CreateCover("artist:" + demoArtist.Name),
+                    Albums = Array.Empty<Singer_Album>()
+                };
+                _singersById[singerId] = singer;
+
+                List<Singer_Album> albums = new List<Singer_Album>(demoArtist.Albums.Length);
+                foreach (DemoCatalog.DemoAlbum demoAlbum in demoArtist.Albums)
+                {
+                    string albumSeed = demoArtist.Name + "/" + demoAlbum.Title;
+                    int albumId = StableId("demo:album:" + albumSeed.ToLowerInvariant(), _albumsById.ContainsKey);
+
+                    Singer_Album album = new Singer_Album
+                    {
+                        ID = albumId,
+                        Title = demoAlbum.Title,
+                        Singer = singer,
+                        Image = PlaceholderArt.CreateCover("album:" + albumSeed)
+                    };
+
+                    List<Song> songs = new List<Song>(demoAlbum.Tracks.Length);
+                    foreach (string title in demoAlbum.Tracks)
+                    {
+                        string songSeed = albumSeed + "/" + title;
+                        int songId = StableId("demo:song:" + songSeed.ToLowerInvariant(), _songsById.ContainsKey);
+
+                        Song song = new Song
+                        {
+                            ID = songId,
+                            Title = title,
+                            Album = album,
+                            Singers = new[] { singer },
+                            Genre = demoArtist.Genre,
+                            Image = album.Image,
+                            Duration = TimeSpan.Zero,
+                            TotalListens = 0,
+                            Verification = false,
+                            Songs = Array.Empty<Song>()
+                        };
+
+                        _songsById[songId] = song;
+                        // Stand-in audio, picked by the track's own id so the same demo
+                        // track always plays the same real file.
+                        _songPaths[songId] = realTracks[StableHash(songSeed) % realTracks.Count];
+                        songs.Add(song);
+                    }
+
+                    album.Songs = songs.ToArray();
+                    _albumsById[albumId] = album;
+                    albums.Add(album);
+                }
+
+                singer.Albums = albums.OrderBy(a => a.Title, StringComparer.OrdinalIgnoreCase).ToArray();
+            }
         }
 
         private Song_Singer GetOrCreateSinger(string name, string artistFolder)
@@ -285,7 +365,7 @@ namespace InTime.Services
         {
             Client_User systemCreator = new Client_User { ID = 0, NickName = "InTime" };
 
-            foreach (string genre in new[] { "House", "Rock", "Pop" })
+            foreach (string genre in new[] { "House", "Rock", "Pop", "Jazz" })
             {
                 List<Song> picks = _songsById.Values
                     .Where(s => string.Equals(s.Genre, genre, StringComparison.OrdinalIgnoreCase))
@@ -323,6 +403,7 @@ namespace InTime.Services
                 case "House": return "House Vibes";
                 case "Rock":  return "Rock Forever";
                 case "Pop":   return "Pop Hits";
+                case "Jazz":  return "Jazz Corner";
                 default:      return genre;
             }
         }
@@ -446,6 +527,17 @@ namespace InTime.Services
             catch
             {
                 return null;
+            }
+        }
+
+        // Deterministic across processes and CPU architectures, unlike String.GetHashCode.
+        private static int StableHash(string text)
+        {
+            unchecked
+            {
+                int hash = (int)2166136261;
+                foreach (char c in text) hash = (hash ^ c) * 16777619;
+                return hash & 0x7FFFFFFF;
             }
         }
 

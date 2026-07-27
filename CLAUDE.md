@@ -87,6 +87,31 @@ Album and track names come straight from folder/file names, so sloppily named fo
 verbatim in the UI — the current library has albums called `asd`, `1`, `2`, `gk`, `zv`, and an
 artist called `ram` (Rammstein). Rename the folders to fix those; nothing in the code needs to change.
 
+## Demo content
+
+[Services/DemoCatalog.cs](InTime/Services/DemoCatalog.cs) holds **invented** artists, albums and
+track titles (10 artists / 12 albums / 102 tracks) that exist only to make the library look full.
+They are merged into the same dictionaries as the real scan by
+[`LocalMusicLibrary.AddDemoContent`](InTime/Services/LocalMusicLibrary.cs), so search, artist pages,
+the albums grid and the genre playlists pick them up with no special-casing anywhere else.
+
+- **Everything in the catalog is fictional.** No real artist is credited with an album or track they
+  did not record. Keep it that way when adding entries.
+- **Audio:** a demo track has no file, so `_songPaths` maps its id to a real MP3 chosen by hashing
+  the track's own seed. The same fake track therefore always plays the same real song, rather than
+  a different one each press.
+- **Cover art** is generated at scan time by [PlaceholderArt.cs](InTime/Services/PlaceholderArt.cs) —
+  a hand-written 24-bit BMP with a colour-per-name gradient. It avoids `RenderTargetBitmap` (needs a
+  Dispatcher, and the scan runs on a background thread) and `System.Drawing` (not referenced).
+- Demo songs carry `Verification = false`; real ones are `true`. That is the only marker
+  distinguishing them.
+- A demo artist is skipped if the real library already has an artist of that name, so demo content
+  can never shadow something you actually own.
+- **Turn it off** by setting `"ShowDemoContent": false` in `%LOCALAPPDATA%\InTime\user-state.json`.
+  `UserStateSnapshot` uses an `[OnDeserializing]` callback for the default, because
+  `DataContractJsonSerializer` bypasses property initialisers — a plain `= true` would come back as
+  `false` for state files written before the field existed.
+
 ## Architecture
 
 ```
@@ -213,8 +238,9 @@ server to authenticate against and no plan to add one — this is by design, not
   album never becomes the persisted "current playlist".
 - `GetSpecialForYouAsync` is implemented but its call site in `Recommendations_Control.Init` is
   commented out.
-- Genre assignment is a hard-coded artist→genre table; new artists default to `"Other"` and are
-  invisible to the three genre playlists.
+- Genre assignment for *real* artists is a hard-coded artist→genre table
+  (`LocalMusicLibrary.ArtistGenre`); unlisted artists default to `"Other"` and are invisible to the
+  four genre playlists. Demo artists carry their genre in the catalog instead.
 
 ## Repo state
 

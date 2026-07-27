@@ -16,6 +16,16 @@ namespace InTime.Services
         [DataMember] public List<CustomPlaylistSnapshot> CustomPlaylists { get; set; } = new List<CustomPlaylistSnapshot>();
         [DataMember] public List<int> RecentlyPlayedIds { get; set; } = new List<int>();
         [DataMember] public int NextCustomPlaylistId { get; set; } = 1_000_000;
+        // Set to false to hide the invented artists in DemoCatalog.
+        [DataMember] public bool ShowDemoContent { get; set; } = true;
+
+        // The serializer bypasses constructors and property initialisers, so state
+        // files written before this member existed would come back as false.
+        [OnDeserializing]
+        private void SetDefaults(StreamingContext context)
+        {
+            ShowDemoContent = true;
+        }
     }
 
     [DataContract]

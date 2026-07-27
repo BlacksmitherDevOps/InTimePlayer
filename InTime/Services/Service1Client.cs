@@ -451,6 +451,7 @@ namespace InTime.ServiceReference1
                 case "House": return "House Vibes";
                 case "Rock":  return "Rock Forever";
                 case "Pop":   return "Pop Hits";
+                case "Jazz":  return "Jazz Corner";
                 default:      return genre;
             }
         }

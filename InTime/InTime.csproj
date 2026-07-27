@@ -183,7 +183,9 @@
     <Compile Include="Services\AppPaths.cs" />
     <Compile Include="Services\ArtistMetadata.cs" />
     <Compile Include="Services\DataContracts.cs" />
+    <Compile Include="Services\DemoCatalog.cs" />
     <Compile Include="Services\LocalMusicLibrary.cs" />
+    <Compile Include="Services\PlaceholderArt.cs" />
     <Compile Include="Services\Service1Client.cs" />
     <Compile Include="Services\UserStateStore.cs" />
     <Page Include="Controls\AddPlaylist.xaml">
