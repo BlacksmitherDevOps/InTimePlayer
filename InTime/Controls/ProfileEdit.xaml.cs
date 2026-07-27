@@ -38,10 +38,16 @@ namespace InTime.Controls
         {
             RegisterLogin.Text = CurrentUser.NickName;
             MailBox.Text = CurrentUser.Email;
-            if (CurrentUser.Image != null) 
-                AvatarImgBrush.ImageSource= ConvertToImage(CurrentUser.Image);
+            if (CurrentUser.Image != null)
+            {
+                AvatarImgBrush.ImageSource = ConvertToImage(CurrentUser.Image);
+            }
             else
-                AvatarImgBrush.ImageSource = new BitmapImage(new Uri(System.IO.Path.Combine(AppPaths.AssetsRoot, "profile.jpg")));
+            {
+                string avatarPath = AppPaths.AssetFile("profile.jpg");
+                if (avatarPath != null)
+                    AvatarImgBrush.ImageSource = new BitmapImage(new Uri(avatarPath));
+            }
         }
         private void AvatarPickerMouseEnter(object sender, MouseEventArgs e)
         {

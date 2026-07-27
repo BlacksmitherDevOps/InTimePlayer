@@ -46,8 +46,8 @@ namespace InTime.Controls
 
             if (CurrentPlaylist.Image == null)
             {
-                string iconPath = System.IO.Path.Combine(AppPaths.AssetsRoot, "playlisticon.png");
-                ImageSource = File.Exists(iconPath) ? File.ReadAllBytes(iconPath) : null;
+                string iconPath = AppPaths.AssetFile("playlisticon.png");
+                ImageSource = iconPath != null ? File.ReadAllBytes(iconPath) : null;
             }
             else ImageSource = CurrentPlaylist.Image;
 

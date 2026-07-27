@@ -875,9 +875,11 @@ namespace InTime.Controls
             PlaylistBox.ItemsSource = state.playlists;
             AddPlaylistItem.Playlist = new Song_Playlist();
             AddPlaylistItem.Playlist.Creator = state.user;
-            ImageBrush ib = new ImageBrush();
-            ib.ImageSource = new BitmapImage(new Uri(Path.Combine(AppPaths.AssetsRoot, "playlisticon.png")));
-            AddPlaylistItem.PlaylistImg.Fill = ib;
+            string iconPath = AppPaths.AssetFile("playlisticon.png");
+            if (iconPath != null)
+            {
+                AddPlaylistItem.PlaylistImg.Fill = new ImageBrush { ImageSource = new BitmapImage(new Uri(iconPath)) };
+            }
             AddPlaylistItem.PlaylistNameBox.Text = "";
             AddPlaylistItem.Visibility = Visibility.Hidden;
             LeftPanel.Opacity = 1;
@@ -891,9 +893,11 @@ namespace InTime.Controls
         {
             AddPlaylistItem.Playlist = new Song_Playlist();
             AddPlaylistItem.Playlist.Creator = state.user;
-            ImageBrush ib = new ImageBrush();
-            ib.ImageSource = new BitmapImage(new Uri(Path.Combine(AppPaths.AssetsRoot, "playlisticon.png")));
-            AddPlaylistItem.PlaylistImg.Fill = ib;
+            string iconPath = AppPaths.AssetFile("playlisticon.png");
+            if (iconPath != null)
+            {
+                AddPlaylistItem.PlaylistImg.Fill = new ImageBrush { ImageSource = new BitmapImage(new Uri(iconPath)) };
+            }
             AddPlaylistItem.PlaylistNameBox.Text = "";
             AddPlaylistItem.Visibility = Visibility.Hidden;
             LeftPanel.Opacity = 1;

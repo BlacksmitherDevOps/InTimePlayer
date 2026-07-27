@@ -73,9 +73,16 @@ namespace InTime.Services
             string root = AppPaths.MusicRoot;
             _defaultCover = LoadDefaultCover();
 
-            foreach (string dir in Directory.EnumerateDirectories(root))
+            if (Directory.Exists(root))
             {
-                ProcessTopLevelDirectory(dir);
+                foreach (string dir in Directory.EnumerateDirectories(root))
+                {
+                    ProcessTopLevelDirectory(dir);
+                }
+            }
+            else
+            {
+                Console.WriteLine("No music folder at " + root + " - starting with an empty library.");
             }
 
             foreach (Song_Singer singer in _singersById.Values)
@@ -161,8 +168,9 @@ namespace InTime.Services
         // full even though none of these files exist.
         private void AddDemoContent()
         {
+            // With no real music to borrow the demo catalogue still populates the UI,
+            // its tracks just have no audio behind them and silently do nothing on play.
             List<string> realTracks = _songPaths.Values.ToList();
-            if (realTracks.Count == 0) return;
             realTracks.Sort(StringComparer.OrdinalIgnoreCase);
 
             foreach (DemoCatalog.DemoArtist demoArtist in DemoCatalog.Artists)
@@ -220,7 +228,10 @@ namespace InTime.Services
                         _songsById[songId] = song;
                         // Stand-in audio, picked by the track's own id so the same demo
                         // track always plays the same real file.
-                        _songPaths[songId] = realTracks[StableHash(songSeed) % realTracks.Count];
+                        if (realTracks.Count > 0)
+                        {
+                            _songPaths[songId] = realTracks[StableHash(songSeed) % realTracks.Count];
+                        }
                         songs.Add(song);
                     }
 
@@ -533,8 +544,8 @@ namespace InTime.Services
         {
             try
             {
-                string path = Path.Combine(AppPaths.AssetsRoot, "song.jpg");
-                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+                string path = AppPaths.AssetFile("song.jpg");
+                return path != null ? File.ReadAllBytes(path) : null;
             }
             catch
             {
